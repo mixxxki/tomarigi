@@ -18,7 +18,8 @@
   function avatar(el, icon) { el.replaceChildren(); if (!icon || icon.startsWith('emoji:')) el.textContent = icon ? icon.slice(6) : '🌙'; else { const i = new Image(); i.src = icon; i.alt = ''; el.append(i); } }
   async function post(u, d) {
     const r = await fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) });
-    if (!r.ok) throw new Error(String(r.status)); return r.json();
+    if (!r.ok) { let m = ''; try { m = (await r.json()).error || ''; } catch {} throw Object.assign(new Error(String(r.status)), { detail: m }); }
+    return r.json();
   }
   const auth = () => ({ code: S.code, id: S.id, token: S.token });
   function toast(text) { const t = document.createElement('div'); t.className = 'toast glass'; t.textContent = text; $('#toasts').append(t); setTimeout(() => t.remove(), 4300); }
@@ -165,7 +166,7 @@
     const th = scene(); if (th) { Lofi.setMood(th.mood); Lofi.setAmbient(th.ambient); }
     Lofi.init(); if (store.get('music', true)) Lofi.play();
     syncDock(); renderToday(); poke();
-    if (!store.get('helped', false)) { store.set('helped', true); setTimeout(() => toast('Space：タイマー　M：音楽　←→：景色　H：景色だけ'), 1200); }
+    if (!store.get('helped2', false)) { store.set('helped2', true); setTimeout(() => toast('チャットで /1d6 などのコマンドが使えます（/help で一覧）'), 1200); }
   }
   function connect() {
     if (S.es) S.es.close();
@@ -263,7 +264,8 @@
   function addChat(msg) {
     const li = document.createElement('li');
     if (msg.sys) { li.className = 'sys'; li.textContent = msg.text; }
-    else { const b = document.createElement('b'); b.textContent = msg.name; li.append(b, document.createTextNode(msg.text)); }
+    else if (msg.cmd === 'me') { li.className = 'me-act'; li.textContent = `＊ ${msg.name} ${msg.text}`; }
+    else { const b = document.createElement('b'); b.textContent = msg.name; li.append(b, document.createTextNode(msg.text)); if (msg.cmd) li.className = 'cmd'; }
     const tm = document.createElement('time'); tm.textContent = hm(msg.at); li.append(tm);
     const log = $('#chatLog'), atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     log.append(li); while (log.children.length > 100) log.firstChild.remove();
@@ -273,13 +275,53 @@
   $('#chatInput').addEventListener('compositionstart', () => { composing = true; });
   $('#chatInput').addEventListener('compositionend', () => { setTimeout(() => { composing = false; }, 0); });
   $('#chatInput').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.isComposing || composing || e.keyCode === 229)) e.preventDefault(); });
+  /* コマンド */
+  const COMMANDS = [
+    ['/1d6', 'ダイスを振る（2d6、1d100+5 なども）', '/1d6'],
+    ['/1d100<=50', '判定つきダイス（成功・失敗。1d100はクリティカル/ファンブルあり）', '/1d100<='],
+    ['/coin', 'コイントス', '/coin'],
+    ['/omikuji', 'おみくじ', '/omikuji'],
+    ['/janken グー', 'とまり木とじゃんけん', '/janken '],
+    ['/choose A B C', 'どれかを選んでもらう', '/choose '],
+    ['/8ball 質問', 'なんでも占い', '/8ball '],
+    ['/lucky', '今日のラッキーアイテム', '/lucky'],
+    ['/me 動作', '動作を書く（例：/me コーヒーを淹れた）', '/me '],
+    ['/help', 'コマンド一覧', '/help'],
+  ];
+  function showHelp() {
+    const log = $('#chatLog');
+    for (const [c, d] of COMMANDS) { const li = document.createElement('li'); li.className = 'sys'; li.textContent = `${c}　${d}`; log.append(li); }
+    log.scrollTop = log.scrollHeight;
+  }
+  function suggest() {
+    const v = $('#chatInput').value, box = $('#cmdSuggest'); box.replaceChildren();
+    if (!v.startsWith('/') || /\s/.test(v)) { box.classList.add('hidden'); return; }
+    const q = v.slice(1).toLowerCase();
+    const hits = COMMANDS.filter(([c]) => c.slice(1).toLowerCase().startsWith(q) || (/^\d/.test(q) && c.startsWith('/1d')));
+    if (!hits.length || (hits.length === 1 && hits[0][0] === v)) { box.classList.add('hidden'); return; }
+    for (const [c, d, ins] of hits) {
+      const b = document.createElement('button'); b.type = 'button';
+      const k = document.createElement('code'); k.textContent = c; const t = document.createElement('span'); t.textContent = d;
+      b.append(k, t); b.onmousedown = ev => { ev.preventDefault(); $('#chatInput').value = ins; $('#chatInput').focus(); suggest(); };
+      box.append(b);
+    }
+    box.classList.remove('hidden');
+  }
+  $('#chatInput').addEventListener('input', suggest);
+  $('#chatInput').addEventListener('blur', () => setTimeout(() => $('#cmdSuggest').classList.add('hidden'), 100));
+  $('#chatInput').addEventListener('keydown', e => {
+    const first = $('#cmdSuggest button');
+    if (e.key === 'Tab' && first && !$('#cmdSuggest').classList.contains('hidden')) { e.preventDefault(); first.dispatchEvent(new MouseEvent('mousedown')); }
+  });
   $('#chatForm').onsubmit = async e => {
     e.preventDefault(); if (composing) return;
     const input = $('#chatInput'), text = input.value.trim(); if (!text) return;
-    input.value = '';
+    input.value = ''; $('#cmdSuggest').classList.add('hidden');
+    if (text === '/help' || text === '/?' || text === '/ヘルプ') return showHelp();
     try { await post('/api/chat', { ...auth(), text }); }
     catch (x) {
       if (x.message === '403') { try { await rejoin(); await post('/api/chat', { ...auth(), text }); return; } catch {} }
+      if ((x.message === '400' || x.message === '429') && x.detail) { input.value = text; return toast(x.detail); }
       input.value = text; toast('送信できませんでした（' + x.message + '）。サーバーが動いているか確認してください');
     }
   };

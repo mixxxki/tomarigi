@@ -129,6 +129,52 @@ function leave(r, m) {
   if (!r.members.size) r.emptySince = Date.now();
 }
 
+/* ---------- チャットのコマンド（結果はサーバーで決めるのでズルできない） ---------- */
+const pick = arr => arr[crypto.randomInt(arr.length)];
+const OMIKUJI = [['大吉', 10], ['中吉', 18], ['小吉', 20], ['吉', 22], ['末吉', 18], ['凶', 9], ['大凶', 3]];
+const LUCKY = ['温かいお茶', '青い付箋', 'シャープペンシル', 'いつもより1曲多いプレイリスト', '窓を5分開ける', '甘いもの1つ', '机の上を1か所だけ片付ける', '水をコップ1杯', '深呼吸3回', '25分だけ集中', '好きなマグカップ', '新しいノートの1ページ目', '耳栓', 'ストレッチ', '日記を1行'];
+const EIGHT = ['きっとうまくいく', 'たぶんそう', '間違いない', 'いまは考えなくていい', 'もう一度聞いて', '答えはまだ秘密', 'あまり期待しないで', 'たぶん違う', 'それはない', '流れに任せよう'];
+function runCommand(raw) {
+  const parts = raw.slice(1).trim().split(/\s+/), cmd = (parts.shift() || '').toLowerCase(), arg = parts.join(' ');
+  const diceSrc = ['roll', 'r', 'dice'].includes(cmd) ? parts.join('') : cmd;
+  const d = /^(\d{0,3})d(\d{1,4})([+-]\d{1,4})?(?:(<=|>=|<|>)(-?\d{1,5}))?$/i.exec(diceSrc);
+  if (d) {
+    const n = Math.max(1, +d[1] || 1), sides = +d[2], mod = +(d[3] || 0);
+    if (n > 100 || sides < 2 || sides > 10000) return { error: 'ダイスは最大 100d10000 までです' };
+    const rolls = Array.from({ length: n }, () => crypto.randomInt(sides) + 1), sum = rolls.reduce((x, y) => x + y, 0) + mod;
+    let t = `🎲 ${n}d${sides}${d[3] || ''}${d[4] ? d[4] + d[5] : ''} → ${n > 1 ? '[' + (n > 20 ? rolls.slice(0, 20).join(', ') + ', …' : rolls.join(', ')) + '] ' + (mod ? (mod > 0 ? '+' : '') + mod + ' ' : '') + '= ' : ''}${n === 1 && mod ? rolls[0] + (mod > 0 ? '+' : '') + mod + ' = ' : ''}${sum}`;
+    if (d[4]) {
+      const v = +d[5], ok = { '<=': sum <= v, '>=': sum >= v, '<': sum < v, '>': sum > v }[d[4]];
+      let judge = ok ? '成功' : '失敗';
+      if (n === 1 && sides === 100 && !mod && d[4] === '<=') { if (sum <= 5) judge = 'クリティカル！'; else if (sum >= 96) judge = 'ファンブル…'; }
+      t += ` … ${judge}`;
+    }
+    return { kind: 'dice', text: t, float: '🎲' + sum };
+  }
+  switch (cmd) {
+    case 'coin': { const r = pick(['表', '裏']); return { kind: 'game', text: `🪙 コイントス → ${r}`, float: '🪙' + r }; }
+    case 'omikuji': case 'おみくじ': {
+      let x = crypto.randomInt(100), r = OMIKUJI[0][0]; for (const [k, w] of OMIKUJI) { if (x < w) { r = k; break; } x -= w; }
+      return { kind: 'game', text: `⛩ おみくじ → ${r}`, float: '⛩' + r };
+    }
+    case 'choose': case 'えらぶ': {
+      const opts = arg.split(/[\s,、]+/).filter(Boolean); if (opts.length < 2) return { error: '使い方：/choose カレー ラーメン うどん' };
+      const r = pick(opts); return { kind: 'game', text: `👉 ${opts.join(' / ')} → 「${r}」`, float: '👉' };
+    }
+    case 'janken': case 'じゃんけん': {
+      const hands = ['グー', 'チョキ', 'パー'], icons = { グー: '✊', チョキ: '✌️', パー: '🖐' };
+      const norm = { g: 'グー', c: 'チョキ', p: 'パー', ぐー: 'グー', ちょき: 'チョキ', ぱー: 'パー', rock: 'グー', scissors: 'チョキ', paper: 'パー' };
+      const me = hands.includes(arg) ? arg : norm[arg.toLowerCase()]; if (!me) return { error: '使い方：/janken グー（チョキ・パーでも）' };
+      const cpu = pick(hands), res = me === cpu ? 'あいこ' : (hands.indexOf(me) + 1) % 3 === hands.indexOf(cpu) ? '勝ち！' : '負け…';
+      return { kind: 'game', text: `${icons[me]} ${me} vs ${icons[cpu]} ${cpu}（とまり木） → ${res}`, float: icons[me] };
+    }
+    case '8ball': case 'うらない': if (!arg) return { error: '使い方：/8ball 今日は捗る？' }; return { kind: 'game', text: `🔮 「${arg}」 → ${pick(EIGHT)}`, float: '🔮' };
+    case 'lucky': return { kind: 'game', text: `🍀 今日のラッキーアイテム → ${pick(LUCKY)}`, float: '🍀' };
+    case 'me': if (!arg) return { error: '使い方：/me コーヒーを淹れた' }; return { kind: 'me', text: arg };
+    default: return { error: 'そのコマンドはありません。/help で一覧を見られます' };
+  }
+}
+
 function body(req) {
   if (!String(req.headers['content-type'] || '').startsWith('application/json')) return Promise.reject(Object.assign(new Error('json only'), { code: 415 }));
   return new Promise((ok, ng) => {
@@ -187,6 +233,12 @@ const api = {
     const b = await body(req); const a = auth(b); if (!a) return json(res, 403, {});
     const text = clip(b.text, 200); if (!text) return json(res, 400, {});
     const msg = { id: rid(4), from: a.m.id, name: a.m.name, text, at: Date.now() };
+    if (text.startsWith('/')) {
+      if (Date.now() - (a.m.lastCmd || 0) < 800) return json(res, 429, { error: 'ちょっと待ってね' });
+      const out = runCommand(text); if (out.error) return json(res, 400, out);
+      a.m.lastCmd = Date.now(); Object.assign(msg, { cmd: out.kind, text: out.text });
+      if (out.float) bc(a.r, { type: 'react', id: a.m.id, emoji: out.float });
+    }
     a.r.chat.push(msg); if (a.r.chat.length > 80) a.r.chat.shift();
     bc(a.r, { type: 'chat', msg }); json(res, 200, { ok: 1 });
   },

@@ -19,20 +19,19 @@
     init() {
       if (this.ctx) { this.ctx.resume(); return; }
       const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
-      const c = this.ctx = new AC();
-      const lim = c.createDynamicsCompressor(); // 音割れ防止のリミッター
-      lim.threshold.value = -3; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = .001; lim.release.value = .1; lim.connect(c.destination);
-      const comp = c.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 3; comp.connect(lim);
-      this.master = c.createGain(); this.master.gain.value = .8; this.master.connect(comp);
+      const c = this.ctx = new AC({ latencyHint: 'playback' }); // バッファを大きめにして音切れ・プチプチを防ぐ
+      // 速すぎるリミッターは低音を歪ませるので、ゆっくり効くコンプ1段＋全体の音量を下げて余裕を持たせる
+      const comp = c.createDynamicsCompressor(); comp.threshold.value = -12; comp.knee.value = 8; comp.ratio.value = 4; comp.attack.value = .015; comp.release.value = .35; comp.connect(c.destination);
+      this.master = c.createGain(); this.master.gain.value = .62; this.master.connect(comp);
       this.wobble = this.gainNode(8); const wl = c.createOscillator(); wl.frequency.value = .3; wl.connect(this.wobble); wl.start(); // テープの揺れ（±8セント）
       this.musicVol = c.createGain(); this.musicVol.gain.value = this.mv; this.musicVol.connect(this.master);
       this.tape = c.createBiquadFilter(); this.tape.type = 'lowpass'; this.tape.frequency.value = 3800; this.tape.connect(this.musicVol);
       this.bus = c.createGain(); this.bus.gain.value = 0; this.bus.connect(this.tape);
-      this.rev = c.createConvolver(); this.rev.buffer = this.impulse(3.5, 2.6);
+      this.rev = c.createConvolver(); this.rev.buffer = this.impulse(2.4, 2.8);
       const wet = c.createGain(); wet.gain.value = .55; this.rev.connect(wet); wet.connect(this.bus);
       this.white = this.noise('white', 3); this.brownB = this.noise('brown', 5); this.pinkB = this.noise('pink', 5);
       const cr = c.createBufferSource(); cr.buffer = this.crackle(); cr.loop = true;
-      const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 900; const crg = c.createGain(); crg.gain.value = .35;
+      const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1200; const crg = c.createGain(); crg.gain.value = .08;
       cr.connect(hp).connect(crg).connect(this.bus); cr.start();
       this.ambVol = c.createGain(); this.ambVol.gain.value = this.av; this.ambMaster = c.createGain(); this.ambMaster.gain.value = 0;
       this.ambMaster.connect(this.ambVol).connect(this.master);
@@ -56,7 +55,7 @@
       const c = this.ctx, n = Math.floor(c.sampleRate * 13.7), b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0);
       for (let i = 0; i < n; i++) {
         d[i] += (Math.random() * 2 - 1) * .003;
-        if (Math.random() < .0006) { const a = (Math.random() * .8 + .2) * (Math.random() < .5 ? -1 : 1); for (let k = 0; k < 20 && i + k < n; k++) d[i + k] += a * Math.exp(-k / 3); }
+        if (Math.random() < .00007) { const a = (Math.random() * .25 + .05) * (Math.random() < .5 ? -1 : 1); for (let k = 0; k < 12 && i + k < n; k++) d[i + k] += a * Math.exp(-k / 2); } // 1秒に3回ほどの控えめなレコード音
       }
       return b;
     }
@@ -132,9 +131,9 @@
     pad(pc, iv, t, dur) {
       const c = this.ctx, lp = c.createBiquadFilter(), g = c.createGain(); lp.type = 'lowpass';
       lp.frequency.setValueAtTime(500, t); lp.frequency.linearRampToValueAtTime(1100, t + dur * .5); lp.frequency.linearRampToValueAtTime(600, t + dur);
-      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.05, t + 1.2); g.gain.setValueAtTime(.05, t + dur - .2); g.gain.linearRampToValueAtTime(0, t + dur + 1.4);
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.04, t + 1.2); g.gain.setValueAtTime(.04, t + dur - .2); g.gain.linearRampToValueAtTime(0, t + dur + 1.4);
       lp.connect(g); this.out(g, .6);
-      for (const i of iv) { let n = 48 + pc + i; if (n > 67) n -= 12; for (const d of [-7, 7]) { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = mtof(n); o.detune.value = d; this.wobble.connect(o.detune); o.connect(lp); o.start(t); o.stop(t + dur + 1.6); } }
+      for (const i of iv.slice(0, 4)) { let n = 48 + pc + i; if (n > 67) n -= 12; for (const d of [-7, 7]) { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = mtof(n); o.detune.value = d; this.wobble.connect(o.detune); o.connect(lp); o.start(t); o.stop(t + dur + 1.6); } }
     }
     keys(n, t, m, v = 1) {
       const c = this.ctx, g = c.createGain(), f = mtof(n);
