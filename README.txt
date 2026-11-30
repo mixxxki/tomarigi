@@ -38,5 +38,6 @@
 
 ■ 新しい版を配る手順（開発者向け）
   1. package.json の "version" を上げる（例 1.1.0 → 1.2.0）
-  2. git commit → git tag v1.2.0 → git push origin main --tags
+  2. git commit → git push（main へ）
   3. GitHub Actions が Windows版をビルドして Releases に公開（10分ほど）
+     ※ version を上げずにプッシュした場合はビルドしません
