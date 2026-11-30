@@ -1,0 +1,405 @@
+(() => {
+  'use strict';
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem('tomarigi.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem('tomarigi.' + k, JSON.stringify(v)); } catch {} },
+  };
+  const sess = { // リロードしても同じ部屋に戻るため（タブごと）
+    get() { try { return JSON.parse(sessionStorage.getItem('tomarigi.sess')); } catch { return null; } },
+    set(v) { try { v ? sessionStorage.setItem('tomarigi.sess', JSON.stringify(v)) : sessionStorage.removeItem('tomarigi.sess'); } catch {} },
+  };
+  const EMOJI = ['🐈', '🌙', '☕', '📚', '🎧', '🌿', '🦉', '🐧', '🍵', '✏️', '🌊', '❄️', '🔭', '🕯️', '🐇', '🍂'];
+  const ST = { focus: '集中', break: '休憩', away: '離席' };
+  const S = { id: null, token: null, code: null, roomName: '', name: '', icon: store.get('icon', 'emoji:🐈'), members: new Map(), timer: null, offset: 0, status: 'focus',
+    es: null, joined: false, info: { ips: [], port: +location.port || 80, rooms: [] }, rejoining: null, alertUntil: 0, alertText: '' };
+
+  /* ---------- 共通 ---------- */
+  function avatar(el, icon) { el.replaceChildren(); if (!icon || icon.startsWith('emoji:')) el.textContent = icon ? icon.slice(6) : '🌙'; else { const i = new Image(); i.src = icon; i.alt = ''; el.append(i); } }
+  async function post(u, d) {
+    const r = await fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) });
+    if (!r.ok) throw new Error(String(r.status)); return r.json();
+  }
+  const auth = () => ({ code: S.code, id: S.id, token: S.token });
+  function toast(text) { const t = document.createElement('div'); t.className = 'toast glass'; t.textContent = text; $('#toasts').append(t); setTimeout(() => t.remove(), 4300); }
+  const pad2 = n => String(n).padStart(2, '0');
+  const fmt = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return pad2(s / 60 | 0) + ':' + pad2(s % 60); };
+  const hm = ts => { const d = new Date(ts); return d.getHours() + ':' + pad2(d.getMinutes()); };
+  const dur = m => m < 60 ? m + '分' : Math.floor(m / 60) + '時間' + (m % 60 ? (m % 60) + '分' : '');
+  const elapsed = ts => dur(Math.max(0, Math.floor((Date.now() + S.offset - ts) / 60000)));
+  const uiHidden = () => document.body.classList.contains('idle') || document.body.classList.contains('hide-ui');
+  const todayKey = () => { const d = new Date(); return `stats.${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+
+  /* ---------- 景色 ---------- */
+  let sceneId = store.get('scene', null), themes = [], loadAsked = {}, pollT;
+  const scene = () => themes.find(s => s.id === sceneId) || null;
+  const photoIdx = () => store.get('idx.' + sceneId, 0);
+  Scenes.start($('#fx'), $('#bg'));
+  async function loadScenes() {
+    clearTimeout(pollT);
+    try {
+      const d = await (await fetch('/api/scenes')).json();
+      themes = d.themes.slice();
+      if (d.my.length) themes.unshift({ id: 'my', name: 'マイ景色', fx: [], ambient: 'wind', mood: 'sea', accent: '#e6dccb', images: d.my, state: 'ready' });
+    } catch { pollT = setTimeout(loadScenes, 5000); return; }
+    // 自動で選ぶのは「まだ一度も選んでいない」か「保存した景色が無くなった」ときだけ
+    if (!scene()) { const ok = themes.find(t => t.images.length) || themes[0]; sceneId = ok && ok.id; }
+    applyScene(); renderPicker();
+    requestLoad(sceneId);
+    if (themes.some(t => t.state === 'loading' || t.state === 'waiting')) pollT = setTimeout(loadScenes, 4000);
+  }
+  function requestLoad(id) {
+    const th = themes.find(t => t.id === id);
+    if (!th || id === 'my' || th.images.length >= 3 || th.state === 'error' || loadAsked[id]) return;
+    loadAsked[id] = 1; post('/api/scenes/load', { id }).then(() => { pollT = setTimeout(loadScenes, 3000); }).catch(() => {});
+  }
+  function applyScene() {
+    const th = scene(); if (!th) return;
+    document.documentElement.style.setProperty('--accent', th.accent);
+    $('#sceneName').textContent = th.name;
+    const im = Scenes.apply(th, photoIdx()), cr = $('#credit');
+    cr.removeAttribute('href');
+    if (!im) cr.textContent = th.state === 'error' ? `「${th.name}」の写真を取得できませんでした（ネット接続を確認してください）` : `「${th.name}」の写真を取得中…`;
+    else if (im.my) cr.textContent = 'マイ景色';
+    else { cr.textContent = `${im.title}${im.artist ? '　© ' + im.artist : ''}${im.license ? ' / ' + im.license : ''} — Wikimedia Commons`; cr.href = im.link; }
+    $('#nextPhoto').disabled = !(th.images.length > 1);
+  }
+  function pickScene(id) {
+    if (!themes.some(t => t.id === id)) return;
+    sceneId = id; store.set('scene', id); applyScene(); renderPicker();
+    const th = scene(); Lofi.setMood(th.mood); Lofi.setAmbient(th.ambient);
+    requestLoad(id);
+  }
+  function renderPicker() {
+    const grid = $('#sceneGrid'); grid.replaceChildren();
+    for (const t of themes) {
+      const b = document.createElement('button'); b.type = 'button';
+      const st = t.images.length ? '' : (t.state === 'error' ? 'error' : 'loading');
+      b.className = 'scene-card' + (t.id === sceneId ? ' on' : '') + (st ? ' ' + st : '');
+      if (t.images[0] && !/\.(mp4|webm)$/i.test(decodeURIComponent(t.images[0].file))) { const i = new Image(); i.src = t.images[0].file; i.alt = ''; i.loading = 'lazy'; b.append(i); }
+      else b.style.background = `linear-gradient(135deg, ${t.accent}55, rgba(255,255,255,.04))`;
+      const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = t.name; b.append(nm);
+      if (st) { const s = document.createElement('span'); s.className = 'state'; s.textContent = st === 'error' ? 'オフライン' : '取得中'; b.append(s); }
+      b.onclick = () => pickScene(t.id); grid.append(b);
+    }
+  }
+  function stepScene(dir) {
+    const list = themes.filter(t => t.images.length); if (!list.length) return;
+    const i = list.findIndex(t => t.id === sceneId); pickScene(list[(i + dir + list.length) % list.length].id);
+  }
+  const togglePicker = open => {
+    const p = $('#scenePicker'), on = open ?? p.classList.contains('hidden');
+    p.classList.toggle('hidden', !on); $('#sceneBtn').classList.toggle('open', on); if (on) renderPicker();
+  };
+  $('#sceneBtn').onclick = e => { e.stopPropagation(); togglePicker(); };
+  document.addEventListener('click', e => { if (!e.target.closest('#scenePicker') && !e.target.closest('#sceneBtn')) togglePicker(false); });
+  $('#nextPhoto').onclick = () => { store.set('idx.' + sceneId, photoIdx() + 1); applyScene(); };
+  loadScenes();
+
+  /* ---------- 入室画面 ---------- */
+  function setIcon(ic) { S.icon = ic; avatar($('#iconPreview'), ic); $$('#emojiGrid button').forEach(b => b.classList.toggle('on', 'emoji:' + b.textContent === ic)); }
+  EMOJI.forEach(e => { const b = document.createElement('button'); b.type = 'button'; b.textContent = e; b.onclick = () => setIcon('emoji:' + e); $('#emojiGrid').append(b); });
+  setIcon(S.icon);
+  $('#iconFile').onchange = e => {
+    const f = e.target.files[0]; if (!f) return;
+    const url = URL.createObjectURL(f), img = new Image();
+    img.onload = () => {
+      const cv = document.createElement('canvas'); cv.width = cv.height = 128; const s = Math.min(img.width, img.height);
+      cv.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 128, 128);
+      setIcon(cv.toDataURL('image/jpeg', .86)); URL.revokeObjectURL(url);
+    };
+    img.onerror = () => toast('画像を読み込めませんでした'); img.src = url;
+  };
+  $('#nameInput').value = store.get('name', '');
+  let tab = 'create';
+  function setTab(t) {
+    tab = t; $$('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
+    $$('.tab-pane').forEach(p => p.classList.toggle('hidden', p.dataset.pane !== t));
+    $('#enterBtn').textContent = t === 'create' ? '部屋をつくって入る' : '入室する';
+  }
+  $$('.tabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
+  const qRoom = new URLSearchParams(location.search).get('room');
+  if (qRoom) { setTab('join'); $('#codeInput').value = qRoom.toUpperCase(); }
+
+  async function loadInfo() {
+    try { S.info = await (await fetch('/api/info')).json(); } catch {}
+    renderRooms(); $('#openMy').classList.toggle('hidden', !S.info.app);
+  }
+  function renderRooms() {
+    const box = $('#roomList'); box.replaceChildren();
+    if (!S.info.rooms.length) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = 'いま開いている部屋はありません'; return box.append(p); }
+    for (const r of S.info.rooms) {
+      const b = document.createElement('button'); b.type = 'button';
+      const a = document.createElement('span'); a.textContent = r.name;
+      const c = document.createElement('span'); c.className = 'rc'; c.textContent = `${r.code} · ${r.count}人`;
+      b.append(a, c); b.onclick = () => { $('#codeInput').value = r.code; }; box.append(b);
+    }
+  }
+  loadInfo(); setInterval(() => { if (!S.joined) loadInfo(); }, 5000);
+
+  $('#entryForm').onsubmit = async e => {
+    e.preventDefault();
+    const err = t => { $('#entryErr').textContent = t; };
+    const name = $('#nameInput').value.trim(); if (!name) return err('なまえを入れてください');
+    const code = tab === 'join' ? $('#codeInput').value.trim().toUpperCase() : '';
+    if (tab === 'join' && !code) return err('部屋コードを入れてください');
+    const btn = $('#enterBtn'); btn.disabled = true; err('');
+    try {
+      const roomName = tab === 'create' ? $('#roomNameInput').value.trim() : '';
+      const r = await post('/api/join', { code, mustExist: tab === 'join', roomName, name, icon: S.icon, task: store.get('task', '') });
+      S.name = name; S.roomName = roomName; store.set('name', name); store.set('icon', S.icon); enterApp(r);
+    } catch (x) { err({ 404: 'その部屋は見つかりませんでした', 409: 'その部屋は満員です' }[x.message] || '接続できませんでした。サーバーが起動しているか確認してください'); }
+    finally { btn.disabled = false; }
+  };
+
+  /* ---------- 入室後 ---------- */
+  function saveSess() { sess.set({ code: S.code, id: S.id, token: S.token, name: S.name, roomName: S.roomName }); }
+  function enterApp(r) {
+    S.id = r.id; S.token = r.token; S.code = r.code; S.joined = true; saveSess();
+    history.replaceState(null, '', '?room=' + r.code);
+    $('#entry').classList.add('hidden'); $('#app').classList.remove('hidden');
+    avatar($('#meAvatar'), S.icon); $('#taskInput').value = store.get('task', '');
+    connect();
+    Lofi.setMusicVol(+$('#musicVol').value); Lofi.setAmbVol(+$('#ambVol').value);
+    Lofi.beatOn = store.get('beat', true); Lofi.ambOn = store.get('amb', true);
+    const th = scene(); if (th) { Lofi.setMood(th.mood); Lofi.setAmbient(th.ambient); }
+    Lofi.init(); if (store.get('music', true)) Lofi.play();
+    syncDock(); renderToday(); poke();
+    if (!store.get('helped', false)) { store.set('helped', true); setTimeout(() => toast('Space：タイマー　M：音楽　←→：景色　H：景色だけ'), 1200); }
+  }
+  function connect() {
+    if (S.es) S.es.close();
+    const es = S.es = new EventSource(`/api/stream?code=${encodeURIComponent(S.code)}&id=${S.id}&token=${S.token}`);
+    es.onmessage = e => handle(JSON.parse(e.data));
+    es.onerror = () => { if (es.readyState === EventSource.CLOSED && S.es === es && S.joined) setTimeout(() => rejoin().catch(() => {}), 1200); };
+  }
+  // 入り直しは同時に1回だけ（二重入室を防ぐ）
+  function rejoin() {
+    if (S.rejoining) return S.rejoining;
+    S.rejoining = (async () => {
+      for (let i = 0; ; i++) {
+        try {
+          const r = await post('/api/join', { code: S.code, roomName: S.roomName, name: S.name || store.get('name', ''), icon: S.icon, task: $('#taskInput').value, status: S.status });
+          S.id = r.id; S.token = r.token; S.code = r.code; saveSess(); connect(); return;
+        } catch { if (i >= 20) throw new Error('rejoin failed'); await new Promise(ok => setTimeout(ok, 3000)); }
+      }
+    })().finally(() => { S.rejoining = null; });
+    return S.rejoining;
+  }
+  setInterval(() => { if (S.joined && !S.rejoining) post('/api/ping', auth()).catch(() => {}); }, 20000);
+
+  function handle(msg) {
+    switch (msg.type) {
+      case 'state':
+        S.members = new Map(msg.members.map(m => [m.id, m]));
+        S.roomName = msg.room.name; saveSess();
+        $('#roomName').textContent = msg.room.name; $('#roomCode').textContent = msg.room.code;
+        $('#chatLog').replaceChildren(); msg.chat.forEach(addChat);
+        setTimer(msg); renderMembers();
+        { const me = S.members.get(S.id); if (me) { S.status = me.status; syncStatus(); } }
+        break;
+      case 'member': {
+        const old = S.members.get(msg.member.id);
+        S.members.set(msg.member.id, { ...old, ...msg.member }); renderMembers();
+        if (!old && msg.member.id !== S.id) toast(`${msg.member.name} さんが来ました`);
+        break;
+      }
+      case 'leave': S.members.delete(msg.id); renderMembers(); break;
+      case 'chat': addChat(msg.msg); if (!msg.msg.sys && msg.msg.from !== S.id && uiHidden()) toast(`${msg.msg.name}：${msg.msg.text}`); break;
+      case 'react': floatReact(msg.id, msg.emoji); break;
+      case 'timer':
+        setTimer(msg);
+        if (msg.ev === 'phase') {
+          const f = msg.timer.phase === 'focus', text = f ? '集中タイムが始まりました' : 'おつかれさま。休憩しましょう';
+          Lofi.chime(); toast(text); notify(text);
+          if (f && S.status === 'break') setStatus('focus'); if (!f && S.status === 'focus') setStatus('break');
+        }
+        if (msg.ev === 'reset' && S.status === 'break') setStatus('focus');
+        break;
+    }
+  }
+  function notify(text) {
+    S.alertUntil = Date.now() + 10000; S.alertText = text; // Electron ではタスクバーが点滅
+    if (document.hasFocus()) return;
+    try { if (window.Notification && Notification.permission === 'granted') new Notification('とまり木', { body: text, silent: true }); } catch {}
+  }
+
+  /* ---------- メンバー ---------- */
+  function renderMembers() {
+    const ul = $('#memberList'), seats = $('#seats'); ul.replaceChildren(); seats.replaceChildren();
+    const arr = [...S.members.values()].sort((a, b) => a.joinedAt - b.joinedAt);
+    $('#count').textContent = arr.length + '人';
+    for (const m of arr) {
+      const li = document.createElement('li'); li.className = 'member'; li.dataset.id = m.id;
+      const av = document.createElement('div'); av.className = 'avatar ' + m.status; avatar(av, m.icon);
+      const body = document.createElement('div'); body.className = 'm-body';
+      const nm = document.createElement('div'); nm.className = 'm-name'; nm.textContent = m.name;
+      if (m.id === S.id) { const s = document.createElement('small'); s.textContent = 'あなた'; nm.append(s); }
+      const tk = document.createElement('div'); tk.className = 'm-task'; tk.textContent = m.task || '—';
+      body.append(nm, tk);
+      const meta = document.createElement('div'); meta.className = 'm-meta';
+      const st = document.createElement('span'); st.className = 'st ' + m.status; st.textContent = ST[m.status];
+      const el = document.createElement('span'); el.textContent = elapsed(m.joinedAt);
+      meta.append(st, el); li.append(av, body, meta); ul.append(li);
+      // 景色の上の席
+      const seat = document.createElement('div'); seat.className = 'seat'; seat.dataset.id = m.id;
+      seat.title = `${m.name}（${ST[m.status]}）${m.task ? '\n' + m.task : ''}`;
+      const sav = document.createElement('div'); sav.className = 'avatar ' + m.status; avatar(sav, m.icon);
+      const sn = document.createElement('span'); sn.textContent = m.name; seat.append(sav, sn); seats.append(seat);
+    }
+  }
+  setInterval(() => { if (S.joined) renderMembers(); }, 60000);
+
+  function floatReact(id, emoji) {
+    const av = document.querySelector(`.seat[data-id="${CSS.escape(id)}"] .avatar`); let x, y;
+    if (av) { const r = av.getBoundingClientRect(); x = r.left + r.width / 2; y = r.top - 4; }
+    else { x = innerWidth * (.3 + Math.random() * .4); y = innerHeight * .62; }
+    const s = document.createElement('span'); s.className = 'float'; s.textContent = emoji; s.style.left = x + 'px'; s.style.top = y + 'px';
+    s.onanimationend = () => s.remove(); document.body.append(s);
+  }
+  $$('.reacts button').forEach(b => b.onclick = () => post('/api/react', { ...auth(), emoji: b.textContent }).catch(() => {}));
+
+  /* ---------- チャット ---------- */
+  function addChat(msg) {
+    const li = document.createElement('li');
+    if (msg.sys) { li.className = 'sys'; li.textContent = msg.text; }
+    else { const b = document.createElement('b'); b.textContent = msg.name; li.append(b, document.createTextNode(msg.text)); }
+    const tm = document.createElement('time'); tm.textContent = hm(msg.at); li.append(tm);
+    const log = $('#chatLog'), atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    log.append(li); while (log.children.length > 100) log.firstChild.remove();
+    if (atBottom) log.scrollTop = log.scrollHeight;
+  }
+  let composing = false;
+  $('#chatInput').addEventListener('compositionstart', () => { composing = true; });
+  $('#chatInput').addEventListener('compositionend', () => { setTimeout(() => { composing = false; }, 0); });
+  $('#chatInput').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.isComposing || composing || e.keyCode === 229)) e.preventDefault(); });
+  $('#chatForm').onsubmit = async e => {
+    e.preventDefault(); if (composing) return;
+    const input = $('#chatInput'), text = input.value.trim(); if (!text) return;
+    input.value = '';
+    try { await post('/api/chat', { ...auth(), text }); }
+    catch (x) {
+      if (x.message === '403') { try { await rejoin(); await post('/api/chat', { ...auth(), text }); return; } catch {} }
+      input.value = text; toast('送信できませんでした（' + x.message + '）。サーバーが動いているか確認してください');
+    }
+  };
+
+  /* ---------- 自分の状態 ---------- */
+  function setStatus(st) { S.status = st; syncStatus(); post('/api/update', { ...auth(), status: st }).catch(() => {}); }
+  function syncStatus() { $$('#statusSeg button').forEach(b => b.classList.toggle('on', b.dataset.st === S.status)); $('#meAvatar').className = 'avatar ' + S.status; }
+  $$('#statusSeg button').forEach(b => b.onclick = () => setStatus(b.dataset.st));
+  let taskT;
+  $('#taskInput').oninput = e => { clearTimeout(taskT); taskT = setTimeout(() => { store.set('task', e.target.value); post('/api/update', { ...auth(), task: e.target.value }).catch(() => {}); }, 500); };
+  $('#taskInput').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
+
+  // 今日の集中時間：共有タイマーが「集中」で動いていて、自分も「集中」のあいだを数える
+  let focusSec = store.get(todayKey(), 0);
+  function renderToday() { $('#todayFocus').textContent = dur(Math.floor(focusSec / 60)); }
+  setInterval(() => {
+    const t = S.timer; if (!S.joined || !t || !t.running || t.phase !== 'focus' || S.status !== 'focus') return;
+    focusSec = store.get(todayKey(), 0) + 1; store.set(todayKey(), focusSec);
+    if (focusSec % 60 === 0) renderToday();
+  }, 1000);
+
+  /* ---------- 共有タイマー ---------- */
+  function setTimer(msg) { S.timer = msg.timer; S.offset = msg.now - Date.now(); renderTimer(); }
+  const remain = () => { const t = S.timer; return !t ? 0 : t.running ? t.endsAt - (Date.now() + S.offset) : t.remain; };
+  function renderTimer() {
+    const t = S.timer; if (!t) return;
+    const r = remain(), total = t.dur || (t.phase === 'focus' ? t.focusMin : t.breakMin) * 60000, label = t.phase === 'focus' ? '集中' : '休憩';
+    $('#timerTime').textContent = fmt(r); $('#phaseLabel').textContent = label; $('#roundLabel').textContent = 'ROUND ' + t.round;
+    $('#tStart').textContent = t.running ? '一時停止' : '開始';
+    $('#timerBar').style.width = Math.min(100, Math.max(0, 100 * (1 - r / total))) + '%';
+    $('#timerBox').dataset.phase = t.phase;
+    document.title = Date.now() < S.alertUntil ? `⏰ ${S.alertText}` : t.running ? `${fmt(r)} ${label} · とまり木` : 'とまり木';
+  }
+  setInterval(renderTimer, 250);
+  const timer = (action, extra = {}) => post('/api/timer', { ...auth(), action, ...extra }).catch(x => { if (x.message !== '429') toast('タイマーを操作できませんでした'); });
+  function toggleTimer() {
+    Lofi.init();
+    try { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch {}
+    timer(S.timer && S.timer.running ? 'pause' : 'start');
+  }
+  $('#tStart').onclick = toggleTimer;
+  $('#tReset').onclick = () => timer('reset');
+  $('#tSkip').onclick = () => timer('skip');
+  $('#tCfg').onclick = () => { $('#timerCfg').classList.toggle('hidden'); if (S.timer) { $('#focusMin').value = S.timer.focusMin; $('#breakMin').value = S.timer.breakMin; } };
+  $('#cfgSave').onclick = () => {
+    timer('config', { focusMin: +$('#focusMin').value, breakMin: +$('#breakMin').value }); $('#timerCfg').classList.add('hidden');
+    if (S.timer && S.timer.running) toast('新しい時間は次の区切りから反映されます');
+  };
+
+  /* ---------- 招待 ---------- */
+  $('#copyInvite').onclick = async () => {
+    const host = S.info.ips[0] || location.hostname, url = `http://${host}:${S.info.port}/?room=${S.code}`;
+    let ok = false;
+    try { await navigator.clipboard.writeText(url); ok = true; }
+    catch { const ta = document.createElement('textarea'); ta.value = url; document.body.append(ta); ta.select(); try { ok = document.execCommand('copy'); } catch {} ta.remove(); }
+    toast(ok ? `コピーしました：${url}` : url);
+  };
+
+  /* ---------- 音 ---------- */
+  $('#musicVol').value = store.get('mvol', .6); $('#ambVol').value = store.get('avol', .5);
+  let own = null, ownList = [], ownIdx = 0;
+  function syncDock() {
+    $('#musicBtn').classList.toggle('on', Lofi.playing);
+    $('#beatBtn').classList.toggle('on', Lofi.beatOn);
+    $('#ambBtn').classList.toggle('on', Lofi.ambOn);
+    $('#ownLabel').classList.toggle('on', !!own);
+  }
+  function toggleMusic() { stopOwn(); const on = !Lofi.playing; on ? Lofi.play() : Lofi.pause(); store.set('music', on); syncDock(); }
+  function toggleAmb() { const on = !Lofi.ambOn; Lofi.setAmbOn(on); store.set('amb', on); syncDock(); }
+  $('#musicBtn').onclick = toggleMusic; $('#ambBtn').onclick = toggleAmb;
+  $('#beatBtn').onclick = () => { Lofi.beatOn = !Lofi.beatOn; store.set('beat', Lofi.beatOn); syncDock(); };
+  $('#musicVol').oninput = e => { const v = +e.target.value; Lofi.setMusicVol(v); if (own) own.volume = v; store.set('mvol', v); };
+  $('#ambVol').oninput = e => { const v = +e.target.value; Lofi.setAmbVol(v); store.set('avol', v); };
+  function playOwn() {
+    if (own) { own.pause(); URL.revokeObjectURL(own.src); }
+    const f = ownList[ownIdx]; own = new Audio(URL.createObjectURL(f)); own.volume = +$('#musicVol').value; own.loop = ownList.length === 1;
+    own.onended = () => { ownIdx = (ownIdx + 1) % ownList.length; playOwn(); };
+    own.play().catch(() => {}); $('#ownName').textContent = f.name.replace(/\.[^.]+$/, ''); syncDock();
+  }
+  function stopOwn() { if (!own) return; own.pause(); URL.revokeObjectURL(own.src); own = null; ownList = []; $('#ownName').textContent = ''; syncDock(); }
+  $('#ownMusic').onchange = e => {
+    const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
+    Lofi.pause(); store.set('music', false); ownList = files; ownIdx = 0; playOwn();
+    toast(files.length > 1 ? `${files.length}曲を順番に再生します` : `「${files[0].name}」をループ再生します`);
+  };
+  $('#ownLabel').addEventListener('click', e => { if (own && e.target === $('#ownLabel')) { e.preventDefault(); stopOwn(); toast('自分の曲を止めました'); } });
+  $('#openMy').onclick = () => { post('/api/open-my-folder', {}).catch(() => {}); toast('写真や動画を入れると「マイ景色」に出ます'); setTimeout(loadScenes, 8000); };
+
+  /* ---------- 表示まわり ---------- */
+  function tickClock() { const d = new Date(); $('#clockTime').textContent = pad2(d.getHours()) + ':' + pad2(d.getMinutes()); $('#clockDate').textContent = `${d.getMonth() + 1}月${d.getDate()}日（${'日月火水木金土'[d.getDay()]}）`; }
+  tickClock(); setInterval(tickClock, 1000);
+  let idleT;
+  function poke() {
+    document.body.classList.remove('idle'); clearTimeout(idleT);
+    idleT = setTimeout(() => {
+      if (!S.joined) return;
+      const a = document.activeElement;
+      if ((a && a.tagName === 'INPUT') || document.querySelector('.ui:hover') || !$('#scenePicker').classList.contains('hidden')) return poke();
+      document.body.classList.add('idle');
+    }, 12000);
+  }
+  ['mousemove', 'mousedown', 'keydown', 'touchstart', 'wheel'].forEach(ev => addEventListener(ev, poke, { passive: true }));
+  let hideTold = false;
+  function toggleHide() { const on = document.body.classList.toggle('hide-ui'); if (on && !hideTold) { toast('H キーかダブルクリックで元に戻ります'); hideTold = true; } }
+  const fullscreen = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {});
+  $('#hideUiBtn').onclick = toggleHide; $('#fsBtn').onclick = fullscreen;
+  $('#helpBtn').onclick = () => toast('Space：タイマー　M：音楽　A：環境音　←→：景色　N：別の写真　H：景色だけ　F：全画面');
+  $('#fx').ondblclick = () => { if (S.joined) toggleHide(); };
+  addEventListener('keydown', e => {
+    if (!S.joined || e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key.toLowerCase(); if (k === ' ' && e.target.tagName === 'BUTTON') return;
+    const act = { h: toggleHide, f: fullscreen, ' ': toggleTimer, m: toggleMusic, a: toggleAmb, arrowleft: () => stepScene(-1), arrowright: () => stepScene(1), n: () => $('#nextPhoto').click(), escape: () => togglePicker(false) }[k];
+    if (act) { e.preventDefault(); act(); }
+  });
+  $('#leaveBtn').onclick = async () => { S.joined = false; sess.set(null); if (S.es) S.es.close(); await post('/api/leave', auth()).catch(() => {}); location.href = '/'; };
+
+  /* ---------- リロードしたら同じ部屋へ戻る ---------- */
+  const saved = sess.get();
+  if (saved && saved.code && (!qRoom || qRoom.toUpperCase() === saved.code)) {
+    S.name = saved.name; S.roomName = saved.roomName || '';
+    enterApp({ id: saved.id, token: saved.token, code: saved.code }); // トークンが切れていれば自動で入り直す
+  }
+})();

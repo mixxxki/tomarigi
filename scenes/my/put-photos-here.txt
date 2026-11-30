@@ -1,0 +1,2 @@
+﻿jpg / png / webp / mp4 / webm を入れると「マイ景色」に出ます。
+例：Pexels や Unsplash の4K自然動画・写真

@@ -1,0 +1,21 @@
+# v から始まるタグ（例 v1.2.0）をプッシュすると、Windows版をビルドして Releases に公開する。
+# アプリは起動時にここを見て、新しい版があれば自動で更新する。
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx electron-builder --win nsis --x64 --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

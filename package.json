@@ -1,0 +1,58 @@
+{
+  "name": "tomarigi",
+  "productName": "Tomarigi",
+  "version": "1.1.0",
+  "description": "みんなで作業する部屋",
+  "author": "mixxxki",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "server": "node server.js",
+    "app": "electron .",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "build": {
+    "appId": "io.github.mixxxki.tomarigi",
+    "productName": "Tomarigi",
+    "files": [
+      "main.js",
+      "server.js",
+      "public/**",
+      "build/icon.png"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "shortcutName": "とまり木",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "artifactName": "Tomarigi-Setup-${version}.exe"
+    },
+    "directories": {
+      "output": "dist"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "mixxxki",
+        "repo": "tomarigi",
+        "releaseType": "release"
+      }
+    ]
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "repository": "https://github.com/mixxxki/tomarigi"
+}
