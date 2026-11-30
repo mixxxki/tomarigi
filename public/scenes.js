@@ -66,34 +66,53 @@
     },
   };
 
-  const E = { cur: null };
-  let cv, ctx, bg, w, h, dpr, t = 0, last = 0, active = [], curKey = '', rt, dirty = false;
-  function resize() { dpr = Math.min(window.devicePixelRatio || 1, 2); w = innerWidth; h = innerHeight; cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); active.forEach(f => f.init(w, h)); }
+  const E = { cur: null, eco: false };
+  let cv, ctx, bg, w, h, t = 0, last = 0, lastDraw = 0, active = [], curKey = '', curIm = null, rt, dirty = false;
+  const hidden = () => document.hidden;
+  // 粒の演出は等倍・30fpsで十分（高解像度・60fpsにしても見た目はほぼ同じで負荷は数倍）
+  function resize() { w = innerWidth; h = innerHeight; cv.width = w; cv.height = h; active.forEach(f => f.init(w, h)); if (curIm) { const im = curIm; curKey = ''; media(im); } }
   function loop(ts) {
-    const dt = Math.min(.05, (ts - last) / 1000 || 0); last = ts; t += dt;
-    if (active.length || dirty) { ctx.clearRect(0, 0, w, h); dirty = false; for (const f of active) f.frame(ctx, w, h, t, dt); }
     requestAnimationFrame(loop);
+    if (hidden() || E.eco) { last = ts; return; }               // 最小化中・省エネ中は描かない
+    if (ts - lastDraw < 32) return; lastDraw = ts;
+    const dt = Math.min(.08, (ts - last) / 1000 || 0); last = ts; t += dt;
+    if (active.length || dirty) { ctx.clearRect(0, 0, w, h); dirty = false; for (const f of active) f.frame(ctx, w, h, t, dt); }
+  }
+  // 4K写真をそのまま動かすとGPUが重いので、画面サイズに合わせて縮小した絵を使う
+  async function fitted(img) {
+    const k = Math.min(window.devicePixelRatio || 1, 1.5) * 1.14, cw = Math.round(w * k), ch = Math.round(h * k);
+    const s = Math.max(cw / img.naturalWidth, ch / img.naturalHeight);
+    if (s >= 1) return null;                                     // 元が小さければ縮小不要
+    const sw = cw / s, sh = ch / s, sx = (img.naturalWidth - sw) / 2, sy = (img.naturalHeight - sh) / 2;
+    const c = document.createElement('canvas'); c.width = cw; c.height = ch;
+    try { const bmp = await createImageBitmap(img, sx, sy, sw, sh, { resizeWidth: cw, resizeHeight: ch, resizeQuality: 'high' }); c.getContext('2d').drawImage(bmp, 0, 0); bmp.close(); }
+    catch { c.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, cw, ch); }
+    return c;
   }
   function media(im) {
-    const key = im ? im.file : ''; if (key === curKey) return; curKey = key;
+    const key = im ? im.file : ''; if (key === curKey) return; curKey = key; curIm = im;
     const olds = [...bg.querySelectorAll('.bg-layer')];
-    const swap = el => { bg.append(el); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('in'))); setTimeout(() => olds.forEach(o => o.remove()), 2400); };
+    const swap = el => { if (curKey !== key) return; el.classList.add('bg-layer'); el.style.setProperty('--dx', ((R() - .5) * 5).toFixed(2) + '%'); el.style.setProperty('--dy', ((R() - .5) * 3).toFixed(2) + '%');
+      bg.append(el); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('in'))); setTimeout(() => olds.forEach(o => o.remove()), 2400); };
     if (!im) { olds.forEach(o => o.classList.remove('in')); setTimeout(() => olds.forEach(o => o.remove()), 2400); return; }
-    const isVideo = /\.(mp4|webm)$/i.test(decodeURIComponent(im.file));
-    const el = document.createElement(isVideo ? 'video' : 'img'); el.className = 'bg-layer';
-    el.style.setProperty('--dx', ((R() - .5) * 5).toFixed(2) + '%'); el.style.setProperty('--dy', ((R() - .5) * 3).toFixed(2) + '%');
-    if (isVideo) {
-      Object.assign(el, { muted: true, loop: true, playsInline: true, autoplay: true });
-      el.addEventListener('canplay', () => { if (curKey === key) { swap(el); el.play().catch(() => {}); } }, { once: true });
-    } else {
-      el.decoding = 'async'; el.alt = '';
-      el.onload = () => { if (curKey === key) swap(el); };
+    if (/\.(mp4|webm)$/i.test(decodeURIComponent(im.file))) {
+      const v = document.createElement('video'); Object.assign(v, { muted: true, loop: true, playsInline: true, autoplay: true });
+      v.addEventListener('canplay', () => { swap(v); v.play().catch(() => {}); }, { once: true }); v.src = im.file; return;
     }
-    el.src = im.file;
+    const img = new Image(); img.decoding = 'async'; img.alt = '';
+    img.onload = async () => { const c = await fitted(img).catch(() => null); swap(c || img); };
+    img.src = im.file;
   }
+  function syncPause() {
+    const p = hidden() || E.eco; document.body.classList.toggle('paused', p);
+    bg.querySelectorAll('video').forEach(v => p ? v.pause() : v.play().catch(() => {}));
+    if (E.eco) ctx.clearRect(0, 0, w, h); else dirty = true;
+  }
+  E.setEco = on => { E.eco = !!on; syncPause(); };
   E.start = (canvas, bgEl) => {
     cv = canvas; ctx = cv.getContext('2d'); bg = bgEl; resize();
-    addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(resize, 150); });
+    addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(resize, 200); });
+    document.addEventListener('visibilitychange', syncPause);
     requestAnimationFrame(loop);
   };
   E.apply = (theme, idx = 0) => {

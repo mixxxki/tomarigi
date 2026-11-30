@@ -102,7 +102,7 @@
     <div class="me-body">
       <input id="taskInput" maxlength="60" placeholder="いま取り組んでいること">
       <div class="seg" id="statusSeg"><button type="button" data-st="focus">集中</button><button type="button" data-st="break">休憩</button><button type="button" data-st="away">離席</button></div>
-      <div class="today">今日の集中 <b id="todayFocus">0分</b></div>
+      <div class="today">今日の集中 <b id="todayFocus">0分</b><span class="dot">·</span>合計プレイ <b id="totalPlay">0分</b></div>
     </div>
   </div>
 
@@ -130,6 +130,7 @@
     <span class="sep"></span>
     <label class="toggle file-toggle" id="ownLabel">自分の曲<input type="file" id="ownMusic" accept="audio/*" multiple hidden></label>
     <span id="ownName" class="own-name"></span>
+    <button id="ecoBtn" class="toggle" type="button" title="写真の動きと演出を止めて軽くする">省エネ</button>
     <button id="openMy" class="toggle hidden" type="button" title="マイ景色の写真・動画を入れるフォルダ">写真フォルダ</button>
   </footer>
 </section>

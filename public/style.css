@@ -14,7 +14,8 @@ button:disabled{opacity:.4;cursor:default}
 
 /* 背景 */
 #bg{position:fixed;inset:0;overflow:hidden;background:radial-gradient(ellipse at 50% 30%,#2e3a44,#0b0f14 75%)}
-.bg-layer{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity 2.2s ease;animation:kb 120s ease-in-out infinite alternate;will-change:transform,opacity}
+.bg-layer{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity 2.2s ease;animation:kb 120s ease-in-out infinite alternate}
+body.paused .bg-layer,body.paused .seat{animation-play-state:paused}
 .bg-layer.in{opacity:1}
 video.bg-layer{animation:none}
 @keyframes kb{from{transform:scale(1.04) translate(0,0)}to{transform:scale(1.12) translate(var(--dx),var(--dy))}}
@@ -71,8 +72,9 @@ input:focus{border-color:color-mix(in srgb,var(--accent) 70%,transparent);backgr
 .avatar.away{filter:grayscale(.85) brightness(.7)}
 
 /* 自動で隠れるUI */
-.ui{transition:opacity .7s ease}
-body.idle .ui,body.hide-ui .ui{opacity:0;pointer-events:none}
+/* 消えている間は visibility:hidden にして、ぼかし（重い）の計算も止める */
+.ui{transition:opacity .7s ease,visibility 0s linear 0s;visibility:visible}
+body.idle .ui,body.hide-ui .ui{opacity:0;pointer-events:none;visibility:hidden;transition:opacity .7s ease,visibility 0s linear .7s}
 body.idle{cursor:none}
 
 .room-info{position:fixed;top:20px;left:20px;padding:12px 18px;max-width:300px}
@@ -202,3 +204,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:12px;heigh
   .timer{top:96px}
 }
 @media (max-width:820px){ .people{display:none} .dock .ctl input[type=range]{display:none} }
+
+/* 省エネ：写真のズームも止め、ぼかしを弱く */
+body.eco .bg-layer,body.eco .seat{animation:none}
+body.eco .glass{backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);background:rgba(12,14,20,.55)}

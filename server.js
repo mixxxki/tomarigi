@@ -104,7 +104,8 @@ function cleanIcon(icon) {
   if (icon.length < 200e3 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(icon)) return icon;
   return 'emoji:🌙';
 }
-const pub = (m, icon = true) => ({ id: m.id, name: m.name, ...(icon ? { icon: m.icon } : {}), status: m.status, task: m.task, joinedAt: m.joinedAt });
+const pub = (m, icon = true) => ({ id: m.id, name: m.name, ...(icon ? { icon: m.icon } : {}), status: m.status, task: m.task, joinedAt: m.joinedAt, total: m.total });
+const mins = v => Math.max(0, Math.min(1e7, Math.floor(+v || 0)));
 function send(res, o) { try { res.write(`data: ${JSON.stringify(o)}\n\n`); } catch {} }
 function bc(r, o) { for (const m of r.members.values()) if (m.res) send(m.res, o); }
 function sys(r, text) {
@@ -211,7 +212,7 @@ const api = {
     if (r && r.members.size >= 30) return json(res, 409, { error: 'room full' });
     if (!r) r = makeRoom(code || roomCode(), b.roomName);
     const m = { id: rid(), token: rid(16), name: clip(b.name, 20) || '名無し', icon: cleanIcon(b.icon), status: ['focus', 'break', 'away'].includes(b.status) ? b.status : 'focus',
-      task: clip(b.task, 60), joinedAt: Date.now(), seen: Date.now(), res: null, gone: null };
+      task: clip(b.task, 60), total: mins(b.total), joinedAt: Date.now(), seen: Date.now(), res: null, gone: null };
     m.gone = setTimeout(() => leave(r, m), 20000); // 接続しないまま放置された入室を掃除
     r.members.set(m.id, m); r.emptySince = 0;
     bc(r, { type: 'member', member: pub(m) }); sys(r, `${m.name} さんが入室しました`);
@@ -225,6 +226,7 @@ const api = {
     const iconChanged = b.icon != null && cleanIcon(b.icon) !== m.icon;
     if (iconChanged) m.icon = cleanIcon(b.icon);
     if (b.task != null) m.task = clip(b.task, 60);
+    if (b.total != null) m.total = mins(b.total);
     if (['focus', 'break', 'away'].includes(b.status)) m.status = b.status;
     m.seen = Date.now(); bc(r, { type: 'member', member: pub(m, iconChanged) }); json(res, 200, { ok: 1 });
   },

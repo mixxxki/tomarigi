@@ -77,12 +77,30 @@
       const b = document.createElement('button'); b.type = 'button';
       const st = t.images.length ? '' : (t.state === 'error' ? 'error' : 'loading');
       b.className = 'scene-card' + (t.id === sceneId ? ' on' : '') + (st ? ' ' + st : '');
-      if (t.images[0] && !/\.(mp4|webm)$/i.test(decodeURIComponent(t.images[0].file))) { const i = new Image(); i.src = t.images[0].file; i.alt = ''; i.loading = 'lazy'; b.append(i); }
+      if (t.images[0] && !/\.(mp4|webm)$/i.test(decodeURIComponent(t.images[0].file))) { const i = new Image(); i.alt = ''; thumb(t.images[0].file).then(u => { if (u) i.src = u; }); b.append(i); }
       else b.style.background = `linear-gradient(135deg, ${t.accent}55, rgba(255,255,255,.04))`;
       const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = t.name; b.append(nm);
       if (st) { const s = document.createElement('span'); s.className = 'state'; s.textContent = st === 'error' ? 'オフライン' : '取得中'; b.append(s); }
       b.onclick = () => pickScene(t.id); grid.append(b);
     }
+  }
+  // ピッカーのサムネイルは小さく縮めて保存（4K写真を8枚そのまま読むと重い）
+  const thumbMem = {};
+  function thumb(file) {
+    if (thumbMem[file]) return thumbMem[file];
+    const key = 'thumb:' + file, saved = store.get(key, null); if (saved) return (thumbMem[file] = Promise.resolve(saved));
+    return (thumbMem[file] = new Promise(ok => {
+      const img = new Image(); img.onerror = () => ok(null);
+      img.onload = async () => {
+        try {
+          const c = document.createElement('canvas'); c.width = 320; c.height = 180;
+          const s = Math.max(320 / img.naturalWidth, 180 / img.naturalHeight), sw = 320 / s, sh = 180 / s;
+          c.getContext('2d').drawImage(img, (img.naturalWidth - sw) / 2, (img.naturalHeight - sh) / 2, sw, sh, 0, 0, 320, 180);
+          const u = c.toDataURL('image/jpeg', .78); store.set(key, u); ok(u);
+        } catch { ok(null); }
+      };
+      img.src = file;
+    }));
   }
   function stepScene(dir) {
     const list = themes.filter(t => t.images.length); if (!list.length) return;
@@ -147,7 +165,7 @@
     const btn = $('#enterBtn'); btn.disabled = true; err('');
     try {
       const roomName = tab === 'create' ? $('#roomNameInput').value.trim() : '';
-      const r = await post('/api/join', { code, mustExist: tab === 'join', roomName, name, icon: S.icon, task: store.get('task', '') });
+      const r = await post('/api/join', { code, mustExist: tab === 'join', roomName, name, icon: S.icon, task: store.get('task', ''), total: Math.floor(store.get('playSec', 0) / 60) });
       S.name = name; S.roomName = roomName; store.set('name', name); store.set('icon', S.icon); enterApp(r);
     } catch (x) { err({ 404: 'その部屋は見つかりませんでした', 409: 'その部屋は満員です' }[x.message] || '接続できませんでした。サーバーが起動しているか確認してください'); }
     finally { btn.disabled = false; }
@@ -165,7 +183,8 @@
     Lofi.beatOn = store.get('beat', true); Lofi.ambOn = store.get('amb', true);
     const th = scene(); if (th) { Lofi.setMood(th.mood); Lofi.setAmbient(th.ambient); }
     Lofi.init(); if (store.get('music', true)) Lofi.play();
-    syncDock(); renderToday(); poke();
+    setEco(store.get('eco', false));
+    syncDock(); renderToday(); renderPlay(); poke();
     if (!store.get('helped2', false)) { store.set('helped2', true); setTimeout(() => toast('チャットで /1d6 などのコマンドが使えます（/help で一覧）'), 1200); }
   }
   function connect() {
@@ -180,7 +199,7 @@
     S.rejoining = (async () => {
       for (let i = 0; ; i++) {
         try {
-          const r = await post('/api/join', { code: S.code, roomName: S.roomName, name: S.name || store.get('name', ''), icon: S.icon, task: $('#taskInput').value, status: S.status });
+          const r = await post('/api/join', { code: S.code, roomName: S.roomName, name: S.name || store.get('name', ''), icon: S.icon, task: $('#taskInput').value, status: S.status, total: Math.floor(store.get('playSec', 0) / 60) });
           S.id = r.id; S.token = r.token; S.code = r.code; saveSess(); connect(); return;
         } catch { if (i >= 20) throw new Error('rejoin failed'); await new Promise(ok => setTimeout(ok, 3000)); }
       }
@@ -240,11 +259,11 @@
       body.append(nm, tk);
       const meta = document.createElement('div'); meta.className = 'm-meta';
       const st = document.createElement('span'); st.className = 'st ' + m.status; st.textContent = ST[m.status];
-      const el = document.createElement('span'); el.textContent = elapsed(m.joinedAt);
+      const el = document.createElement('span'); el.textContent = '累計 ' + dur(m.total || 0); el.title = `この部屋に ${elapsed(m.joinedAt)}`;
       meta.append(st, el); li.append(av, body, meta); ul.append(li);
       // 景色の上の席
       const seat = document.createElement('div'); seat.className = 'seat'; seat.dataset.id = m.id;
-      seat.title = `${m.name}（${ST[m.status]}）${m.task ? '\n' + m.task : ''}`;
+      seat.title = `${m.name}（${ST[m.status]}）　累計 ${dur(m.total || 0)}${m.task ? '\n' + m.task : ''}`;
       const sav = document.createElement('div'); sav.className = 'avatar ' + m.status; avatar(sav, m.icon);
       const sn = document.createElement('span'); sn.textContent = m.name; seat.append(sav, sn); seats.append(seat);
     }
@@ -334,6 +353,17 @@
   $('#taskInput').oninput = e => { clearTimeout(taskT); taskT = setTimeout(() => { store.set('task', e.target.value); post('/api/update', { ...auth(), task: e.target.value }).catch(() => {}); }, 500); };
   $('#taskInput').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
 
+  // 合計プレイ時間：部屋に入っているあいだ（最小化中も）数える。秒で端末に保存
+  let playSec = store.get('playSec', 0);
+  const playMin = () => Math.floor(playSec / 60);
+  function renderPlay() { $('#totalPlay').textContent = dur(playMin()); }
+  setInterval(() => {
+    if (!S.joined) return;
+    playSec = store.get('playSec', 0) + 1; store.set('playSec', playSec);
+    if (playSec % 60 === 0) { renderPlay(); }
+    if (playSec % 300 === 0) post('/api/update', { ...auth(), total: playMin() }).catch(() => {}); // みんなの一覧にも5分ごとに反映
+  }, 1000);
+
   // 今日の集中時間：共有タイマーが「集中」で動いていて、自分も「集中」のあいだを数える
   let focusSec = store.get(todayKey(), 0);
   function renderToday() { $('#todayFocus').textContent = dur(Math.floor(focusSec / 60)); }
@@ -383,7 +413,16 @@
   /* ---------- 音 ---------- */
   $('#musicVol').value = store.get('mvol', .6); $('#ambVol').value = store.get('avol', .5);
   let own = null, ownList = [], ownIdx = 0;
+  // 何も鳴らしていないときは音の処理ごと止める（CPU節約）
+  let suspT;
+  function audioIdle() {
+    clearTimeout(suspT); const c = Lofi.ctx; if (!c) return;
+    if (Lofi.playing || Lofi.ambOn) c.resume(); else suspT = setTimeout(() => { if (!Lofi.playing && !Lofi.ambOn) c.suspend(); }, 1500);
+  }
+  function setEco(on) { store.set('eco', on); document.body.classList.toggle('eco', on); Scenes.setEco(on); syncDock(); }
+  $('#ecoBtn').onclick = () => { const on = !Scenes.eco; setEco(on); toast(on ? '省エネ：写真の動きと演出を止めました' : '省エネを解除しました'); };
   function syncDock() {
+    $('#ecoBtn').classList.toggle('on', Scenes.eco); audioIdle();
     $('#musicBtn').classList.toggle('on', Lofi.playing);
     $('#beatBtn').classList.toggle('on', Lofi.beatOn);
     $('#ambBtn').classList.toggle('on', Lofi.ambOn);
