@@ -29,6 +29,15 @@ jobs:
       - if: steps.ver.outputs.skip != 'true'
         run: npm ci
       - if: steps.ver.outputs.skip != 'true'
-        run: npx electron-builder --win nsis --x64 --publish always
+        run: npx electron-builder --win nsis --x64 --publish never
+      - name: Releases に公開
+        if: steps.ver.outputs.skip != 'true'
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          v=${{ steps.ver.outputs.version }}
+          gh release create "v$v" dist/*.exe dist/*.exe.blockmap dist/latest.yml \
+            --target "$GITHUB_SHA" --title "とまり木 v$v" \
+            --notes "Tomarigi-Setup-$v.exe をダウンロードしてインストールしてください。インストール済みのアプリは起動時に自動で更新されます。"
+
