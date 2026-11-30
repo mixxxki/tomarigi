@@ -32,17 +32,19 @@
       <input id="nameInput" maxlength="20" placeholder="例：とまり">
     </div>
     <div class="tabs">
-      <button type="button" data-tab="create" class="active">部屋をつくる</button>
+      <button type="button" data-tab="solo" class="active">ひとりで</button>
+      <button type="button" data-tab="create">部屋をつくる</button>
       <button type="button" data-tab="join">部屋に入る</button>
     </div>
-    <div class="tab-pane" data-pane="create">
+    <div class="tab-pane" data-pane="solo"><p class="pane-note">自分だけの部屋で作業します。ほかの人は入れません。</p></div>
+    <div class="tab-pane hidden" data-pane="create">
       <input id="roomNameInput" maxlength="30" placeholder="部屋の名前（例：夜のもくもく会）">
     </div>
     <div class="tab-pane hidden" data-pane="join">
       <input id="codeInput" maxlength="8" placeholder="部屋コード（例：K7QP）">
       <div id="roomList" class="room-list"></div>
     </div>
-    <button id="enterBtn" class="btn primary wide" type="submit">部屋をつくって入る</button>
+    <button id="enterBtn" class="btn primary wide" type="submit">ひとりで始める</button>
     <p id="entryErr" class="err" role="alert"></p>
   </form>
 </section>
@@ -51,7 +53,7 @@
 <section id="app" class="hidden">
   <div class="room-info glass ui">
     <div class="room-name" id="roomName"></div>
-    <div class="room-meta">コード <b id="roomCode"></b><span class="dot">·</span><button id="copyInvite" class="link" type="button">招待リンクをコピー</button></div>
+    <div class="room-meta"><span id="inviteMeta">コード <b id="roomCode"></b><span class="dot">·</span><button id="copyInvite" class="link" type="button">招待リンクをコピー</button></span><span id="soloMeta" class="hidden">ほかの人は入れません</span></div>
   </div>
 
   <div class="top-actions ui">
@@ -102,7 +104,7 @@
     <div class="me-body">
       <input id="taskInput" maxlength="60" placeholder="いま取り組んでいること">
       <div class="seg" id="statusSeg"><button type="button" data-st="focus">集中</button><button type="button" data-st="break">休憩</button><button type="button" data-st="away">離席</button></div>
-      <div class="today">今日の集中 <b id="todayFocus">0分</b><span class="dot">·</span>合計プレイ <b id="totalPlay">0分</b></div>
+      <div class="today">今日の集中 <b id="todayFocus">0分</b><span class="dot">·</span>累計起動 <b id="totalPlay">0分</b></div>
     </div>
   </div>
 

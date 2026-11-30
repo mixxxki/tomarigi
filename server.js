@@ -93,8 +93,8 @@ function lanIPs() {
   for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) if (a.family === 'IPv4' && !a.internal) out.push(a.address);
   return out;
 }
-function makeRoom(code, name) {
-  const r = { code, name: clip(name, 30) || 'とまり木の部屋', members: new Map(), chat: [], emptySince: 0,
+function makeRoom(code, name, priv = false, ownerKey = '') {
+  const r = { code, private: priv, ownerKey, name: clip(name, 30) || (priv ? 'ひとり部屋' : 'とまり木の部屋'), members: new Map(), chat: [], emptySince: 0,
     timer: { phase: 'focus', running: false, endsAt: 0, remain: 25 * 60e3, dur: 25 * 60e3, focusMin: 25, breakMin: 5, round: 1 } };
   rooms.set(code, r); return r;
 }
@@ -194,7 +194,7 @@ function auth(b) {
 const api = {
   'GET /api/info': (req, res) => json(res, 200, {
     ips: lanIPs(), port: PORT, app: !!module.exports.openFolder,
-    rooms: [...rooms.values()].filter(r => r.members.size).map(r => ({ code: r.code, name: r.name, count: r.members.size })),
+    rooms: [...rooms.values()].filter(r => r.members.size && !r.private).map(r => ({ code: r.code, name: r.name, count: r.members.size })),
   }),
   'GET /api/scenes': (req, res) => json(res, 200, {
     themes: THEMES.map(({ q, ...th }) => ({ ...th, images: manifest[th.id] || [], state: sceneState[th.id] || ((manifest[th.id] || []).length ? 'ready' : 'waiting') })),
@@ -210,7 +210,9 @@ const api = {
     let r = code && rooms.get(code);
     if (!r && b.mustExist) return json(res, 404, { error: 'room not found' });
     if (r && r.members.size >= 30) return json(res, 409, { error: 'room full' });
-    if (!r) r = makeRoom(code || roomCode(), b.roomName);
+    const ownerKey = String(b.ownerKey || '').slice(0, 64);
+    if (r && r.private && (!ownerKey || ownerKey !== r.ownerKey)) return json(res, 403, { error: 'private' }); // ひとり部屋には本人以外入れない
+    if (!r) r = makeRoom(code || roomCode(), b.roomName, !!b.private && !!ownerKey, ownerKey);
     const m = { id: rid(), token: rid(16), name: clip(b.name, 20) || '名無し', icon: cleanIcon(b.icon), status: ['focus', 'break', 'away'].includes(b.status) ? b.status : 'focus',
       task: clip(b.task, 60), total: mins(b.total), joinedAt: Date.now(), seen: Date.now(), res: null, gone: null };
     m.gone = setTimeout(() => leave(r, m), 20000); // 接続しないまま放置された入室を掃除
@@ -273,7 +275,7 @@ function stream(req, res, u) {
   res.write('retry: 2000\n\n');
   if (m.res) try { m.res.end(); } catch {}
   m.res = res; m.seen = Date.now(); clearTimeout(m.gone);
-  send(res, { type: 'state', room: { code: r.code, name: r.name }, members: [...r.members.values()].map(m => pub(m)), chat: r.chat, timer: r.timer, now: Date.now() });
+  send(res, { type: 'state', room: { code: r.code, name: r.name, private: r.private }, members: [...r.members.values()].map(m => pub(m)), chat: r.chat, timer: r.timer, now: Date.now() });
   req.on('close', () => { if (m.res !== res) return; m.res = null; m.gone = setTimeout(() => leave(r, m), 15000); });
 }
 

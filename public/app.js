@@ -130,15 +130,16 @@
     img.onerror = () => toast('画像を読み込めませんでした'); img.src = url;
   };
   $('#nameInput').value = store.get('name', '');
-  let tab = 'create';
+  let tab = 'solo';
+  const ownerKey = store.get('ownerKey', null) || (() => { const k = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join(''); store.set('ownerKey', k); return k; })();
   function setTab(t) {
     tab = t; $$('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
     $$('.tab-pane').forEach(p => p.classList.toggle('hidden', p.dataset.pane !== t));
-    $('#enterBtn').textContent = t === 'create' ? '部屋をつくって入る' : '入室する';
+    $('#enterBtn').textContent = { solo: 'ひとりで始める', create: '部屋をつくって入る', join: '入室する' }[t]; store.set('tab', t);
   }
   $$('.tabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
   const qRoom = new URLSearchParams(location.search).get('room');
-  if (qRoom) { setTab('join'); $('#codeInput').value = qRoom.toUpperCase(); }
+  if (qRoom) { setTab('join'); $('#codeInput').value = qRoom.toUpperCase(); } else setTab(store.get('tab', 'solo'));
 
   async function loadInfo() {
     try { S.info = await (await fetch('/api/info')).json(); } catch {}
@@ -164,18 +165,18 @@
     if (tab === 'join' && !code) return err('部屋コードを入れてください');
     const btn = $('#enterBtn'); btn.disabled = true; err('');
     try {
-      const roomName = tab === 'create' ? $('#roomNameInput').value.trim() : '';
-      const r = await post('/api/join', { code, mustExist: tab === 'join', roomName, name, icon: S.icon, task: store.get('task', ''), total: Math.floor(store.get('playSec', 0) / 60) });
-      S.name = name; S.roomName = roomName; store.set('name', name); store.set('icon', S.icon); enterApp(r);
-    } catch (x) { err({ 404: 'その部屋は見つかりませんでした', 409: 'その部屋は満員です' }[x.message] || '接続できませんでした。サーバーが起動しているか確認してください'); }
+      const solo = tab === 'solo', roomName = tab === 'create' ? $('#roomNameInput').value.trim() : solo ? `${name}の部屋` : '';
+      const r = await post('/api/join', { code, mustExist: tab === 'join', roomName, private: solo, ownerKey, name, icon: S.icon, task: store.get('task', ''), total: Math.floor(store.get('playSec', 0) / 60) });
+      S.name = name; S.roomName = roomName; S.private = solo; store.set('name', name); store.set('icon', S.icon); enterApp(r);
+    } catch (x) { err({ 404: 'その部屋は見つかりませんでした', 409: 'その部屋は満員です', 403: 'その部屋はひとり部屋なので入れません' }[x.message] || '接続できませんでした。サーバーが起動しているか確認してください'); }
     finally { btn.disabled = false; }
   };
 
   /* ---------- 入室後 ---------- */
-  function saveSess() { sess.set({ code: S.code, id: S.id, token: S.token, name: S.name, roomName: S.roomName }); }
+  function saveSess() { sess.set({ code: S.code, id: S.id, token: S.token, name: S.name, roomName: S.roomName, private: !!S.private }); }
   function enterApp(r) {
     S.id = r.id; S.token = r.token; S.code = r.code; S.joined = true; saveSess();
-    history.replaceState(null, '', '?room=' + r.code);
+    history.replaceState(null, '', S.private ? '/' : '?room=' + r.code);
     $('#entry').classList.add('hidden'); $('#app').classList.remove('hidden');
     avatar($('#meAvatar'), S.icon); $('#taskInput').value = store.get('task', '');
     connect();
@@ -199,7 +200,7 @@
     S.rejoining = (async () => {
       for (let i = 0; ; i++) {
         try {
-          const r = await post('/api/join', { code: S.code, roomName: S.roomName, name: S.name || store.get('name', ''), icon: S.icon, task: $('#taskInput').value, status: S.status, total: Math.floor(store.get('playSec', 0) / 60) });
+          const r = await post('/api/join', { code: S.code, roomName: S.roomName, private: !!S.private, ownerKey, name: S.name || store.get('name', ''), icon: S.icon, task: $('#taskInput').value, status: S.status, total: Math.floor(store.get('playSec', 0) / 60) });
           S.id = r.id; S.token = r.token; S.code = r.code; saveSess(); connect(); return;
         } catch { if (i >= 20) throw new Error('rejoin failed'); await new Promise(ok => setTimeout(ok, 3000)); }
       }
@@ -212,7 +213,8 @@
     switch (msg.type) {
       case 'state':
         S.members = new Map(msg.members.map(m => [m.id, m]));
-        S.roomName = msg.room.name; saveSess();
+        S.roomName = msg.room.name; S.private = !!msg.room.private; saveSess();
+        $('#inviteMeta').classList.toggle('hidden', S.private); $('#soloMeta').classList.toggle('hidden', !S.private);
         $('#roomName').textContent = msg.room.name; $('#roomCode').textContent = msg.room.code;
         $('#chatLog').replaceChildren(); msg.chat.forEach(addChat);
         setTimer(msg); renderMembers();
@@ -353,15 +355,14 @@
   $('#taskInput').oninput = e => { clearTimeout(taskT); taskT = setTimeout(() => { store.set('task', e.target.value); post('/api/update', { ...auth(), task: e.target.value }).catch(() => {}); }, 500); };
   $('#taskInput').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
 
-  // 合計プレイ時間：部屋に入っているあいだ（最小化中も）数える。秒で端末に保存
+  // 累計起動時間：アプリ（ページ）を開いているあいだずっと数える。最小化中も含む
   let playSec = store.get('playSec', 0);
   const playMin = () => Math.floor(playSec / 60);
   function renderPlay() { $('#totalPlay').textContent = dur(playMin()); }
   setInterval(() => {
-    if (!S.joined) return;
     playSec = store.get('playSec', 0) + 1; store.set('playSec', playSec);
     if (playSec % 60 === 0) { renderPlay(); }
-    if (playSec % 300 === 0) post('/api/update', { ...auth(), total: playMin() }).catch(() => {}); // みんなの一覧にも5分ごとに反映
+    if (S.joined && playSec % 300 === 0) post('/api/update', { ...auth(), total: playMin() }).catch(() => {}); // みんなの一覧にも5分ごとに反映
   }, 1000);
 
   // 今日の集中時間：共有タイマーが「集中」で動いていて、自分も「集中」のあいだを数える
@@ -479,8 +480,8 @@
 
   /* ---------- リロードしたら同じ部屋へ戻る ---------- */
   const saved = sess.get();
-  if (saved && saved.code && (!qRoom || qRoom.toUpperCase() === saved.code)) {
-    S.name = saved.name; S.roomName = saved.roomName || '';
+  if (saved && saved.code && (!qRoom || qRoom.toUpperCase() === saved.code || saved.private)) {
+    S.name = saved.name; S.roomName = saved.roomName || ''; S.private = !!saved.private;
     enterApp({ id: saved.id, token: saved.token, code: saved.code }); // トークンが切れていれば自動で入り直す
   }
 })();
