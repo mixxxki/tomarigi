@@ -32,9 +32,9 @@
       this.white = this.noise('white', 3); this.brownB = this.noise('brown', 5); this.pinkB = this.noise('pink', 5);
       const cr = c.createBufferSource(); cr.buffer = this.crackle(); cr.loop = true;
       const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1200; const crg = c.createGain(); crg.gain.value = .08;
-      cr.connect(hp).connect(crg).connect(this.bus); cr.start();
+      cr.connect(hp).connect(crg); cr.start(); this.crackleOut = crg; // 音楽を止めている間はつながない＝処理しない
       this.ambVol = c.createGain(); this.ambVol.gain.value = this.av; this.ambMaster = c.createGain(); this.ambMaster.gain.value = 0;
-      this.ambMaster.connect(this.ambVol).connect(this.master);
+      this.ambVol.connect(this.master); this._ambCon = false;
       this.buildAmbient(); this.setAmbient(this.ambType); this.setAmbOn(this.ambOn);
       setInterval(() => this.tick(), 25);
     }
@@ -69,7 +69,7 @@
     gainNode(v) { return this.gain(v); }
     lfo(f) { const o = this.ctx.createOscillator(); o.frequency.value = f; o.start(); return o; }
     buildAmbient() {
-      const mk = () => { const g = this.gain(0); g.connect(this.ambMaster); return g; };
+      const mk = () => this.gain(0); // つなぐのは setAmbient で選ばれたときだけ
       { const g = mk(); this.loopSrc(this.pinkB).connect(this.filt('highpass', 500)).connect(this.filt('lowpass', 9000)).connect(this.gain(1.1)).connect(g);
         this.loopSrc(this.brownB).connect(this.filt('lowpass', 400)).connect(this.gain(.5)).connect(g); this.amb.rain = g; }
       { const g = mk(), l = this.lfo(.085), mod = this.gain(.45), mod2 = this.gain(.05);
@@ -163,15 +163,30 @@
     play() {
       this.init(); if (!this.ctx || this.playing) return;
       this.playing = true; this.mood = this.next; this.step = 0; this.nextTime = this.ctx.currentTime + .12;
+      clearTimeout(this._crCut); if (!this._crOn) { this.crackleOut.connect(this.bus); this._crOn = true; }
       const g = this.bus.gain; g.cancelScheduledValues(this.ctx.currentTime); g.setTargetAtTime(1, this.ctx.currentTime, .6);
     }
     pause() {
       if (!this.ctx || !this.playing) return; this.playing = false;
+      this._crCut = setTimeout(() => { if (!this.playing && this._crOn) { this.crackleOut.disconnect(); this._crOn = false; } }, 1500);
       const g = this.bus.gain; g.cancelScheduledValues(this.ctx.currentTime); g.setTargetAtTime(0, this.ctx.currentTime, .3);
     }
     setMood(id) { if (!MOODS[id]) return; this.next = id; if (!this.playing) this.mood = id; }
-    setAmbient(type) { this.ambType = type; if (!this.ctx) return; const now = this.ctx.currentTime; for (const k in this.amb) this.amb[k].gain.setTargetAtTime(k === type ? 1 : 0, now, .8); }
-    setAmbOn(on) { this.ambOn = on; if (this.ctx) this.ambMaster.gain.setTargetAtTime(on ? 1 : 0, this.ctx.currentTime, .5); }
+    // 使っていない環境音は、フェードアウト後に配線を外す（外れたノードはブラウザが処理しない）
+    setAmbient(type) {
+      this.ambType = type; if (!this.ctx) return; const now = this.ctx.currentTime;
+      for (const k in this.amb) {
+        const g = this.amb[k]; clearTimeout(g._cut);
+        if (k === type) { if (!g._on) { g.connect(this.ambMaster); g._on = true; } g.gain.setTargetAtTime(1, now, .8); }
+        else if (g._on) { g.gain.setTargetAtTime(0, now, .8); g._cut = setTimeout(() => { g.disconnect(); g._on = false; }, 5000); }
+      }
+    }
+    setAmbOn(on) {
+      this.ambOn = on; if (!this.ctx) return; clearTimeout(this._ambCut);
+      if (on && !this._ambCon) { this.ambMaster.connect(this.ambVol); this._ambCon = true; }
+      this.ambMaster.gain.setTargetAtTime(on ? 1 : 0, this.ctx.currentTime, .5);
+      if (!on) this._ambCut = setTimeout(() => { if (!this.ambOn && this._ambCon) { this.ambMaster.disconnect(); this._ambCon = false; } }, 3000);
+    }
     setMusicVol(v) { this.mv = v; if (this.ctx) this.musicVol.gain.setTargetAtTime(v, this.ctx.currentTime, .05); }
     setAmbVol(v) { this.av = v; if (this.ctx) this.ambVol.gain.setTargetAtTime(v, this.ctx.currentTime, .05); }
     chime() {

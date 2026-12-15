@@ -20,6 +20,16 @@ body.paused .bg-layer,body.paused .seat{animation-play-state:paused}
 video.bg-layer{animation:none}
 @keyframes kb{from{transform:scale(1.04) translate(0,0)}to{transform:scale(1.12) translate(var(--dx),var(--dy))}}
 #fx{position:fixed;inset:0;width:100%;height:100%;display:block}
+/* 霧：CSSのぼかし済みグラデーションを横に流すだけ（キャンバスより圧倒的に軽い） */
+#mist{position:fixed;inset:0;pointer-events:none;overflow:hidden;opacity:0;transition:opacity 2s}
+#mist.on{opacity:1}
+#mist i{position:absolute;left:-60vw;width:120vw;height:26vh;border-radius:50%;background:radial-gradient(closest-side,rgba(236,240,245,.2),rgba(236,240,245,0));animation:drift 90s linear infinite}
+#mist i:nth-child(1){top:58vh;animation-duration:110s}
+#mist i:nth-child(2){top:70vh;animation-duration:80s;animation-delay:-30s}
+#mist i:nth-child(3){top:80vh;width:150vw;animation-duration:130s;animation-delay:-70s}
+#mist i:nth-child(4){top:64vh;width:90vw;animation-duration:95s;animation-delay:-50s;opacity:.7}
+@keyframes drift{from{transform:translateX(0)}to{transform:translateX(140vw)}}
+body.paused #mist i,body.eco #mist i{animation-play-state:paused}
 #shade{position:fixed;inset:0;pointer-events:none;background:
   linear-gradient(180deg,rgba(0,0,0,.46) 0%,rgba(0,0,0,.22) 24%,rgba(0,0,0,0) 42%,rgba(0,0,0,0) 62%,rgba(0,0,0,.45) 100%),
   radial-gradient(ellipse at center,transparent 60%,rgba(0,0,0,.28) 100%)}

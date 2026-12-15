@@ -8,7 +8,7 @@
     rain: {
       init(w, h) { this.p = Array.from({ length: Math.round(w * h / 4500) }, () => ({ x: R() * w, y: R() * h, l: 14 + R() * 28, v: 900 + R() * 700 })); },
       frame(c, w, h, t, dt) {
-        c.strokeStyle = 'rgba(215,228,255,.17)'; c.lineWidth = 1; c.beginPath();
+        c.strokeStyle = 'rgba(215,228,255,.2)'; c.lineWidth = 1.6; c.beginPath();
         for (const s of this.p) { s.y += s.v * dt; s.x += s.v * dt * .06; if (s.y > h) { s.y = -s.l; s.x = R() * w; } c.moveTo(s.x, s.y); c.lineTo(s.x - s.l * .06, s.y - s.l); }
         c.stroke();
       },
@@ -55,22 +55,16 @@
         c.globalCompositeOperation = 'source-over';
       },
     },
-    mist: { // 低く流れる霧（形は一度だけ小さな画像に描いて使い回す＝軽い）
-      init(w, h) {
-        if (!this.sprite) { const s = this.sprite = document.createElement('canvas'); s.width = 256; s.height = 72; const g = s.getContext('2d'); g.translate(128, 36); g.scale(1, .28); glow(g, 0, 0, 128, '235,240,245', .11); }
-        this.p = Array.from({ length: 5 }, () => ({ x: R() * w, y: h * (.55 + R() * .4), r: w * (.3 + R() * .2), v: 5 + R() * 8 }));
-      },
-      frame(c, w, h, t, dt) {
-        for (const g of this.p) { g.x += g.v * dt; if (g.x - g.r > w) g.x = -g.r; c.drawImage(this.sprite, g.x - g.r, g.y - g.r * .28, g.r * 2, g.r * .56); }
-      },
-    },
+    // 霧はキャンバスで描くと重いので、CSSで動かす（GPUがほぼ無料で動かせる）
+    mist: { css: true },
   };
 
   const E = { cur: null, eco: false };
   let cv, ctx, bg, w, h, t = 0, last = 0, lastDraw = 0, active = [], curKey = '', curIm = null, rt, dirty = false;
   const hidden = () => document.hidden;
   // 粒の演出は等倍・30fpsで十分（高解像度・60fpsにしても見た目はほぼ同じで負荷は数倍）
-  function resize() { w = innerWidth; h = innerHeight; cv.width = w; cv.height = h; active.forEach(f => f.init(w, h)); if (curIm) { const im = curIm; curKey = ''; media(im); } }
+  const K = .5; // 演出は半分の細かさで描いて拡大表示（見た目はほぼ同じで、描く量は1/4）
+  function resize() { w = innerWidth; h = innerHeight; cv.width = Math.round(w * K); cv.height = Math.round(h * K); ctx.setTransform(K, 0, 0, K, 0, 0); active.forEach(f => f.init(w, h)); if (curIm) { const im = curIm; curKey = ''; media(im); } }
   function loop(ts) {
     requestAnimationFrame(loop);
     if (hidden() || E.eco) { last = ts; return; }               // 最小化中・省エネ中は描かない
@@ -117,7 +111,10 @@
   };
   E.apply = (theme, idx = 0) => {
     const changed = !E.cur || E.cur.id !== theme.id; E.cur = theme;
-    if (changed) { active = (theme.fx || []).map(k => FX[k]).filter(Boolean); active.forEach(f => f.init(w, h)); dirty = true; }
+    if (changed) {
+      active = (theme.fx || []).map(k => FX[k]).filter(f => f && !f.css); active.forEach(f => f.init(w, h)); dirty = true;
+      document.getElementById('mist').classList.toggle('on', (theme.fx || []).includes('mist'));
+    }
     const im = theme.images.length ? theme.images[((idx % theme.images.length) + theme.images.length) % theme.images.length] : null;
     media(im); return im;
   };
