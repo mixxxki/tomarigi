@@ -413,7 +413,7 @@
 
   /* ---------- 音 ---------- */
   $('#musicVol').value = store.get('mvol', .6); $('#ambVol').value = store.get('avol', .5);
-  let own = null, ownList = [], ownIdx = 0;
+  let own = null, ownList = [], ownIdx = 0, ownShuffle = store.get('shuffle', false), ownOrder = [];
   // 何も鳴らしていないときは音の処理ごと止める（CPU節約）
   let suspT;
   function audioIdle() {
@@ -435,19 +435,77 @@
   $('#beatBtn').onclick = () => { Lofi.beatOn = !Lofi.beatOn; store.set('beat', Lofi.beatOn); syncDock(); };
   $('#musicVol').oninput = e => { const v = +e.target.value; Lofi.setMusicVol(v); if (own) own.volume = v; store.set('mvol', v); };
   $('#ambVol').oninput = e => { const v = +e.target.value; Lofi.setAmbVol(v); store.set('avol', v); };
-  function playOwn() {
-    if (own) { own.pause(); URL.revokeObjectURL(own.src); }
-    const f = ownList[ownIdx]; own = new Audio(URL.createObjectURL(f)); own.volume = +$('#musicVol').value; own.loop = ownList.length === 1;
-    own.onended = () => { ownIdx = (ownIdx + 1) % ownList.length; playOwn(); };
-    own.play().catch(() => {}); $('#ownName').textContent = f.name.replace(/\.[^.]+$/, ''); syncDock();
+  /* ---------- 自分の曲：ファイル・フォルダを投げると順番に再生し、最後まで行ったら先頭に戻る ---------- */
+  const AUDIO_EXT = /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|weba|webm)$/i;
+  const natural = (a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name, 'ja', { numeric: true, sensitivity: 'base' });
+  function shuffled(n) { const o = [...Array(n).keys()]; for (let i = n - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [o[i], o[j]] = [o[j], o[i]]; } return o; }
+  function startOwn(files, label) {
+    const list = files.filter(f => AUDIO_EXT.test(f.name) || (f.type || '').startsWith('audio/')).sort(natural);
+    if (!list.length) return toast('音源ファイルが見つかりませんでした（mp3 / m4a / wav / ogg / flac など）');
+    Lofi.pause(); store.set('music', false);
+    ownList = list; ownOrder = ownShuffle ? shuffled(list.length) : [...list.keys()]; ownIdx = 0; playOwn();
+    $('#ownCtl').classList.remove('hidden');
+    toast(`${label ? '「' + label + '」の' : ''}${list.length}曲を${ownShuffle ? 'シャッフルで' : '順番に'}再生します（最後まで行ったら最初から）`);
   }
-  function stopOwn() { if (!own) return; own.pause(); URL.revokeObjectURL(own.src); own = null; ownList = []; $('#ownName').textContent = ''; syncDock(); }
-  $('#ownMusic').onchange = e => {
-    const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
-    Lofi.pause(); store.set('music', false); ownList = files; ownIdx = 0; playOwn();
-    toast(files.length > 1 ? `${files.length}曲を順番に再生します` : `「${files[0].name}」をループ再生します`);
+  function playOwn() {
+    if (own) { own.onended = own.onerror = null; own.pause(); URL.revokeObjectURL(own.src); }
+    const f = ownList[ownOrder[ownIdx]]; own = new Audio(URL.createObjectURL(f)); own.volume = +$('#musicVol').value;
+    own.onended = () => nextOwn(1);
+    own.onerror = () => { toast(`「${f.name}」は再生できないので飛ばします`); setTimeout(() => nextOwn(1), 300); };
+    own.play().catch(() => {});
+    $('#ownName').textContent = `${ownIdx + 1}/${ownList.length}　${f.name.replace(/\.[^.]+$/, '')}`; $('#ownName').title = f.webkitRelativePath || f.name;
+    syncDock();
+  }
+  function nextOwn(d) {
+    if (!ownList.length) return;
+    ownIdx += d;
+    if (ownIdx >= ownList.length) { ownIdx = 0; if (ownShuffle) ownOrder = shuffled(ownList.length); } // フォルダ内リピート
+    if (ownIdx < 0) ownIdx = ownList.length - 1;
+    playOwn();
+  }
+  function stopOwn() {
+    if (!own) return; own.onended = own.onerror = null; own.pause(); URL.revokeObjectURL(own.src);
+    own = null; ownList = []; $('#ownName').textContent = ''; $('#ownCtl').classList.add('hidden'); syncDock();
+  }
+  $('#ownPrev').onclick = () => { if (own && own.currentTime > 3) own.currentTime = 0; else nextOwn(-1); };
+  $('#ownNext').onclick = () => nextOwn(1);
+  $('#ownPause').onclick = () => { if (!own) return; own.paused ? own.play() : own.pause(); $('#ownPause').textContent = own.paused ? '▶' : '❚❚'; };
+  $('#ownShuffle').classList.toggle('on', ownShuffle);
+  $('#ownShuffle').onclick = () => {
+    ownShuffle = !ownShuffle; store.set('shuffle', ownShuffle); $('#ownShuffle').classList.toggle('on', ownShuffle);
+    if (ownList.length) { const cur = ownOrder[ownIdx]; ownOrder = ownShuffle ? shuffled(ownList.length) : [...ownList.keys()]; ownIdx = Math.max(0, ownOrder.indexOf(cur)); }
+    toast(ownShuffle ? 'シャッフル再生' : '順番に再生');
   };
-  $('#ownLabel').addEventListener('click', e => { if (own && e.target === $('#ownLabel')) { e.preventDefault(); stopOwn(); toast('自分の曲を止めました'); } });
+  $('#ownStop').onclick = () => { stopOwn(); toast('自分の曲を止めました'); };
+  $('#ownMusic').onchange = e => { $('#ownMenu').classList.add('hidden'); const files = [...e.target.files]; e.target.value = ''; if (files.length) startOwn(files); };
+  $('#ownFolder').onchange = e => {
+    $('#ownMenu').classList.add('hidden');
+    const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
+    startOwn(files, (files[0].webkitRelativePath || '').split('/')[0]);
+  };
+  $('#ownLabel').onclick = e => { e.stopPropagation(); $('#ownMenu').classList.toggle('hidden'); };
+  document.addEventListener('click', e => { if (!e.target.closest('#ownMenu') && !e.target.closest('#ownLabel')) $('#ownMenu').classList.add('hidden'); });
+  $$('#ownMenu label').forEach(l => l.addEventListener('click', () => setTimeout(() => $('#ownMenu').classList.add('hidden'), 0)));
+
+  // ウィンドウにフォルダ（またはファイル）をドラッグ＆ドロップしても再生できる
+  async function readEntry(entry, out) {
+    if (entry.isFile) { await new Promise(ok => entry.file(f => { Object.defineProperty(f, 'webkitRelativePath', { value: entry.fullPath.replace(/^\//, '') }); out.push(f); ok(); }, ok)); return; }
+    if (!entry.isDirectory) return;
+    const reader = entry.createReader();
+    for (;;) { const batch = await new Promise(ok => reader.readEntries(ok, () => ok([]))); if (!batch.length) break; for (const en of batch) await readEntry(en, out); }
+  }
+  let dragDepth = 0;
+  const isFileDrag = e => [...(e.dataTransfer?.types || [])].includes('Files');
+  addEventListener('dragenter', e => { if (!S.joined || !isFileDrag(e)) return; e.preventDefault(); dragDepth++; $('#dropHint').classList.remove('hidden'); });
+  addEventListener('dragover', e => { if (S.joined && isFileDrag(e)) e.preventDefault(); });
+  addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('#dropHint').classList.add('hidden'); } });
+  addEventListener('drop', async e => {
+    if (!S.joined || !isFileDrag(e)) return; e.preventDefault(); dragDepth = 0; $('#dropHint').classList.add('hidden');
+    const entries = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+    const out = []; for (const en of entries) await readEntry(en, out);
+    const folder = entries.length === 1 && entries[0].isDirectory ? entries[0].name : '';
+    startOwn(out.length ? out : [...e.dataTransfer.files], folder);
+  });
   $('#openMy').onclick = () => { post('/api/open-my-folder', {}).catch(() => {}); toast('写真や動画を入れると「マイ景色」に出ます'); setTimeout(loadScenes, 8000); };
 
   /* ---------- 表示まわり ---------- */

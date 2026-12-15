@@ -110,6 +110,13 @@
 
   <div id="seats" class="seats"></div>
 
+  <div id="ownMenu" class="own-menu glass hidden">
+    <label>フォルダを選ぶ<input type="file" id="ownFolder" webkitdirectory multiple hidden></label>
+    <label>ファイルを選ぶ<input type="file" id="ownMusic" accept="audio/*" multiple hidden></label>
+    <p>フォルダを画面にドラッグ＆ドロップしても再生できます</p>
+  </div>
+  <div id="dropHint" class="drop-hint hidden"><div>ここに落とすと再生します<small>フォルダ内の曲を順番に再生し、最後まで行ったら最初から</small></div></div>
+
   <div id="scenePicker" class="picker glass hidden">
     <div class="picker-head"><span>景色をえらぶ</span><span class="picker-sub">← → キーでも切り替えられます</span></div>
     <div id="sceneGrid" class="scene-grid"></div>
@@ -130,8 +137,12 @@
       <input type="range" id="ambVol" min="0" max="1" step="0.01" title="環境音の音量">
     </div>
     <span class="sep"></span>
-    <label class="toggle file-toggle" id="ownLabel">自分の曲<input type="file" id="ownMusic" accept="audio/*" multiple hidden></label>
-    <span id="ownName" class="own-name"></span>
+    <button class="toggle" id="ownLabel" type="button">自分の曲</button>
+    <div id="ownCtl" class="own-ctl hidden">
+      <button id="ownPrev" type="button" title="前の曲">⏮</button><button id="ownPause" type="button" title="一時停止">❚❚</button><button id="ownNext" type="button" title="次の曲">⏭</button>
+      <button id="ownShuffle" type="button" title="シャッフル">⇄</button><button id="ownStop" type="button" title="止めて生成音楽に戻す">✕</button>
+      <span id="ownName" class="own-name"></span>
+    </div>
     <button id="ecoBtn" class="toggle" type="button" title="写真の動きと演出を止めて軽くする">省エネ</button>
     <button id="openMy" class="toggle hidden" type="button" title="マイ景色の写真・動画を入れるフォルダ">写真フォルダ</button>
   </footer>

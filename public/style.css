@@ -158,7 +158,7 @@ body.idle .seats,body.hide-ui .seats{bottom:28px}
 @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
 
 /* ドック */
-.dock{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:7px 10px;white-space:nowrap;border-radius:999px}
+.dock{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);max-width:calc(100vw - 24px);overflow-x:auto;scrollbar-width:none;display:flex;align-items:center;gap:10px;padding:7px 10px;white-space:nowrap;border-radius:999px}
 .scene-btn{display:flex;align-items:center;gap:8px;padding:6px 12px 6px 8px;border-radius:999px;background:rgba(255,255,255,.1);font-size:12.5px;transition:.2s}
 .scene-btn:hover,.scene-btn.open{background:rgba(255,255,255,.18)}
 .scene-btn .sw{width:18px;height:18px;border-radius:50%;background:var(--accent);box-shadow:inset 0 0 0 2px rgba(0,0,0,.15)}
@@ -209,3 +209,18 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:12px;heigh
 body.eco .bg-layer,body.eco .seat{animation:none}
 body.eco .glass{backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);background:rgba(12,14,20,.55)}
 .pane-note{font-size:12px;color:var(--sub);text-align:center;line-height:1.7}
+
+/* 自分の曲 */
+.own-ctl{display:flex;align-items:center;gap:2px}
+.own-ctl button{width:26px;height:26px;border-radius:50%;font-size:11px;color:var(--sub);display:grid;place-items:center;transition:.2s}
+.own-ctl button:hover{background:rgba(255,255,255,.12);color:var(--txt)}
+.own-ctl button.on{color:var(--accent)}
+.own-ctl .own-name{margin-left:6px;max-width:200px;font-size:11px}
+.own-menu{position:fixed;left:50%;bottom:76px;transform:translateX(-50%);padding:8px;display:flex;flex-direction:column;gap:2px;z-index:12;min-width:240px;animation:pop .2s ease}
+.own-menu label{padding:9px 12px;border-radius:10px;font-size:13px;cursor:pointer}
+.own-menu label:hover{background:rgba(255,255,255,.1)}
+.own-menu p{font-size:11px;color:var(--sub);padding:6px 12px 4px;line-height:1.6}
+.drop-hint{position:fixed;inset:16px;border:2px dashed color-mix(in srgb,var(--accent) 70%,transparent);border-radius:24px;background:rgba(10,12,18,.5);display:grid;place-items:center;z-index:40;pointer-events:none;backdrop-filter:blur(4px)}
+.drop-hint div{font-family:var(--serif);font-size:26px;letter-spacing:.1em;text-align:center}
+.drop-hint small{display:block;font-family:var(--sans);font-size:12px;color:var(--sub);margin-top:10px;letter-spacing:.05em}
+@media (max-width:1360px){ .dock .ctl input[type=range]{width:56px} .own-ctl .own-name{max-width:110px} }
