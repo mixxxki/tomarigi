@@ -4,6 +4,7 @@
   "version": "1.5.1",
   "description": "みんなで作業する部屋",
   "author": "mixxxki",
+  "license": "MIT",
   "main": "main.js",
   "private": true,
   "scripts": {

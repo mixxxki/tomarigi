@@ -46,3 +46,8 @@
   2. git commit → git push（main へ）
   3. GitHub Actions が Windows版をビルドして Releases に公開（10分ほど）
      ※ version を上げずにプッシュした場合はビルドしません
+
+■ ライセンス
+  MIT License（LICENSE を参照）
+  景色の写真はアプリが Wikimedia Commons から取得するもので、このリポジトリには含みません。
+  写真のライセンスは撮影者ごとに異なり、アプリの左下に表示されます。
